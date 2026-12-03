@@ -83,6 +83,9 @@ class SensorRecord:
     capabilities: dict
     rate: RateMeter
     limiter: RateMeter
+    camera_profile_key: str | None = None
+    camera_label: str | None = None
+    camera_facing: str | None = None
     offset: ClockOffsetEstimator = field(default_factory=ClockOffsetEstimator)
     connection: Any = None
     connection_id: int | None = None
@@ -169,6 +172,10 @@ class SensorRegistry:
                 raise ProtocolError("SENSOR_ID_MISMATCH",
                                     f"this client is already registered as '{existing_id}'", fatal=True, related="HELLO")
         caps = hello.capabilities.model_dump(mode="json")
+        cam = hello.capabilities.camera
+        profile_key = cam.profile_key if cam else None
+        cam_label = cam.label if cam else None
+        cam_facing = cam.facing if cam else None
         if existing_id is not None:                       # ---- resume (reconnect / takeover)
             rec = self.records[existing_id]
             previous = rec.connection if rec.connected else None
@@ -185,12 +192,19 @@ class SensorRegistry:
             rec = SensorRecord(
                 sensor_id=sid, client_id=hello.client_id, session_id=self.session_id, registered_at_ms=now,
                 client_version=hello.client_version, model_version=hello.model_version, capabilities=caps,
+                camera_profile_key=profile_key, camera_label=cam_label, camera_facing=cam_facing,
                 rate=RateMeter(self.settings.thresholds.observation.rate_window_ms), limiter=RateMeter(1000),
             )
             self.records[sid] = rec
             self._by_client[hello.client_id] = sid
             previous, resumed = None, False
         rec.client_version, rec.model_version, rec.capabilities = hello.client_version, hello.model_version, caps
+        if profile_key:
+            rec.camera_profile_key = profile_key
+        if cam_label:
+            rec.camera_label = cam_label
+        if cam_facing:
+            rec.camera_facing = cam_facing
         rec.connection, rec.connection_id, rec.connected, rec.disconnect_reason = connection, connection_id, True, None
         rec.last_seen_ms = rec.last_heartbeat_ms = now
         rec.offset.add(hello.client_time_ms, now)
@@ -289,6 +303,13 @@ class SensorRegistry:
         cap_age = None
         if rec.last_obs_captured_ms is not None and rec.offset.offset_ms is not None:
             cap_age = now - (rec.last_obs_captured_ms + rec.offset.offset_ms)
+        img = None
+        if rec.image_size is not None:
+            img = {"width": rec.image_size[0], "height": rec.image_size[1]}
+        else:
+            cam = (rec.capabilities or {}).get("camera") or {}
+            if cam.get("width") and cam.get("height"):
+                img = {"width": int(cam["width"]), "height": int(cam["height"])}
         return {
             "sensor_id": rec.sensor_id, "state": state.value, "state_reason": reason, "connected": rec.connected,
             "permission": rec.permission, "camera": rec.camera, "inference": rec.inference,
@@ -303,7 +324,8 @@ class SensorRegistry:
             "update_rate_hz": round(rec.rate.rate_hz(now), 2),
             "observations_accepted": rec.observations_accepted, "observations_rejected": rec.observations_rejected,
             "rejected_by_code": dict(rec.rejected_by_code), "sequence_gaps": rec.sequence_gaps,
-            "image": None if rec.image_size is None else {"width": rec.image_size[0], "height": rec.image_size[1]},
+            "image": img,
+            "camera_profile_key": rec.camera_profile_key, "camera_label": rec.camera_label, "camera_facing": rec.camera_facing,
             "reconnect_count": rec.reconnect_count, "heartbeat_count": rec.heartbeat_count,
             "clock_offset_ms": rec.offset.offset_ms, "health": rec.health,
             "status_detail": rec.status_detail, "last_error": rec.last_error,

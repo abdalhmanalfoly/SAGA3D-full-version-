@@ -20,6 +20,17 @@
       </label>
       <div class="buttons"><button id="start-btn">Start</button><button id="stop-btn" disabled>Stop</button></div>
       <button id="snap-btn" disabled title="Saves the current camera frame to THIS device only (for calibration). Nothing is uploaded.">Save calibration frame (local file)</button>
+      <label>Capture pair token
+        <input id="pair-token" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="pair_xxxxxxxx">
+      </label>
+      <div class="buttons">
+        <button id="mark-capture-btn" disabled title="Registers this local filename with the shared pair token. No image is uploaded.">Mark saved frame in pair</button>
+      </div>
+      <p id="pair-state" class="note">Use the same pair token on both sensor pages; two marks commit one pair atomically.</p>
+      <div class="buttons">
+        <button id="reload-calibration-btn" disabled>Reload calibration</button>
+        <button id="invalidate-camera-btn" disabled title="Use this after a camera has physically moved. It does not infer movement from images.">Invalidate this camera</button>
+      </div>
     </section>
     <p id="ui-state" class="state" data-state="stopped">Stopped</p>
     <div class="stage">
@@ -37,7 +48,118 @@
       <dt>Host RTT</dt><dd id="rtt">—</dd>
       <dt>Last error</dt><dd id="last-error">—</dd>
     </dl>
-    <p class="note">Landmarks are computed on this device. No video or images are sent or stored.</p>
+    <p class="note">Landmarks are computed on this device. No video or images are sent or stored. Calibration-frame PNGs are saved only when you click the button.</p>
+
+    <section class="assistant" aria-labelledby="assistant-title">
+      <h2 id="assistant-title">Live stereo assistant</h2>
+      <p id="assistant-state" class="state" data-state="unavailable">Unavailable — no valid stereo calibration or active session</p>
+      <p class="note">Reads landmarks already ingested by the host WebSocket plus the operator's calibration. It never turns a public dataset or synthetic example into physical geometry.</p>
+      <div class="controls assistant-controls" aria-label="Calibration source">
+        <label>Calibration source
+          <select id="assistant-source">
+            <option value="physical" selected>Physical device calibration</option>
+            <option value="research_dataset">Research dataset calibration (offline replay)</option>
+          </select>
+        </label>
+        <label id="dataset-pair-wrap" hidden>Dataset pair index
+          <input id="dataset-pair" type="text" inputmode="numeric" value="14" placeholder="01-14 (no 10)">
+        </label>
+        <div class="buttons">
+          <button id="dataset-load-btn" type="button" hidden>Load dataset replay</button>
+        </div>
+        <p id="assistant-source-note" class="note">Physical mode uses the active session WebSocket observations. Research dataset mode replays real public checkerboard images and never reports physical device readiness.</p>
+      </div>
+
+      <div id="physical-workflow" class="workflow" aria-label="Physical calibration workflow">
+        <h3>Physical calibration workflow</h3>
+        <p id="workflow-state" class="state" data-state="unavailable">DETECTING — waiting for camera/session</p>
+        <dl class="stats">
+          <dt>Workflow state</dt><dd id="wf-state">—</dd>
+          <dt>Camera identity</dt><dd id="wf-camera-id">—</dd>
+          <dt>Resolution</dt><dd id="wf-resolution">—</dd>
+          <dt>Intrinsic status</dt><dd id="wf-intrinsic">—</dd>
+          <dt>Extrinsic/Stereo status</dt><dd id="wf-extrinsic">—</dd>
+          <dt>Stereo compatibility</dt><dd id="wf-compat">—</dd>
+          <dt>Calibration quality</dt><dd id="wf-quality">—</dd>
+          <dt>Missing requirements</dt><dd id="wf-missing">—</dd>
+          <dt>Next action</dt><dd id="wf-next">—</dd>
+        </dl>
+        <div class="buttons">
+          <button id="wf-capture-intrinsic-btn" type="button" disabled>Capture intrinsic frame</button>
+          <button id="wf-calibrate-intrinsic-btn" type="button" disabled>Calibrate intrinsics</button>
+        </div>
+        <div class="buttons">
+          <select id="wf-stereo-role" disabled>
+            <option value="left">This camera: left role</option>
+            <option value="right">This camera: right role</option>
+          </select>
+          <button id="wf-capture-stereo-btn" type="button" disabled>Capture stereo pair frame</button>
+          <button id="wf-calibrate-stereo-btn" type="button" disabled>Calibrate stereo</button>
+        </div>
+        <label>Stereo pair token
+          <input id="wf-pair-token" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="pair_xxxxxxxx">
+        </label>
+        <label>Checkerboard square size (m)
+          <input id="wf-square-m" type="number" step="0.001" min="0.001" max="1" value="0.025">
+        </label>
+        <p id="wf-detail" class="note">Guided physical calibration uses real checkerboard observations from your cameras. It never uses the research dataset.</p>
+      </div>
+
+      <div class="metric-grid">
+        <article class="metric" id="metric-calibration" data-state="unavailable">
+          <h3>1 · Calibration validity</h3><p class="metric-value" id="a-calibration">—</p><p class="metric-detail" id="a-calibration-detail">Waiting for a session snapshot.</p>
+        </article>
+        <article class="metric" id="metric-visibility" data-state="unavailable">
+          <h3>2 · Common hand visibility</h3><p class="metric-value" id="a-visibility">—</p><p class="metric-detail" id="a-visibility-detail">Waiting for corresponding landmarks.</p>
+        </article>
+        <article class="metric" id="metric-sync" data-state="unavailable">
+          <h3>3 · Frame synchronization</h3><p class="metric-value" id="a-sync">—</p><p class="metric-detail" id="a-sync-detail">Capture-time skew and staleness.</p>
+        </article>
+        <article class="metric" id="metric-epipolar" data-state="unavailable">
+          <h3>4 · Epipolar correspondence</h3><p class="metric-value" id="a-epipolar">—</p><p class="metric-detail" id="a-epipolar-detail">Calibrated epipolar error, not raw pixel matching.</p>
+        </article>
+        <article class="metric" id="metric-reconstruction" data-state="unavailable">
+          <h3>5 · Reconstruction quality</h3><p class="metric-value" id="a-reconstruction">—</p><p class="metric-detail" id="a-reconstruction-detail">Triangulation/reprojection gates.</p>
+        </article>
+      </div>
+
+      <h3>Current calibrated geometry</h3>
+      <dl class="stats">
+        <dt>Baseline</dt><dd id="a-baseline">—</dd>
+        <dt>Relative rotation</dt><dd id="a-rotation">—</dd>
+        <dt>Rig / world frame</dt><dd id="a-rig">—</dd>
+        <dt>Source</dt><dd id="a-geometry-source">unavailable (operator calibration required)</dd>
+      </dl>
+
+      <h3>Common 3D working volume</h3>
+      <p id="a-volume" class="metric-value">NO DATA</p>
+      <p id="a-volume-detail" class="metric-detail">No calibrated volume sample is available.</p>
+
+      <h3>Guidance</h3>
+      <p id="a-guidance" class="assistant-code">AWAITING_DATA</p>
+      <dl class="stats">
+        <dt>Direction</dt><dd id="a-guidance-direction">—</dd>
+        <dt>Sensor</dt><dd id="a-guidance-sensor">rig-level / none</dd>
+        <dt>Magnitude</dt><dd id="a-guidance-magnitude">—</dd>
+        <dt>Confidence</dt><dd id="a-guidance-confidence">—</dd>
+        <dt>Reason</dt><dd id="a-guidance-reason">—</dd>
+        <dt>Expected improvement</dt><dd id="a-guidance-expected">—</dd>
+        <dt>Stability</dt><dd id="a-guidance-stability">—</dd>
+        <dt>Evidence</dt><dd id="a-guidance-evidence">—</dd>
+      </dl>
+
+      <h3>Cameras in this session</h3>
+      <div id="camera-cards" class="camera-cards"></div>
+
+      <h3>Validity, errors and recovery</h3>
+      <ul id="assistant-reasons" class="reasons"></ul>
+
+      <details>
+        <summary>Raw assistant snapshot (numeric data only)</summary>
+        <pre id="assistant-raw">—</pre>
+      </details>
+    </section>
+
     <ul id="log"></ul>
   </main>
   <script type="module" src="src/app.js"></script>

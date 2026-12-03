@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Mapping
+from typing import Literal, Mapping
 
+import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -97,16 +98,31 @@ class ClientCfg(_Cfg):
     max_buffered_bytes: int = Field(65536, ge=1024)
 
 
+CALIBRATION_SOURCE_PHYSICAL = "physical"
+CALIBRATION_SOURCE_RESEARCH_DATASET = "research_dataset"
+CALIBRATION_SOURCES = (CALIBRATION_SOURCE_PHYSICAL, CALIBRATION_SOURCE_RESEARCH_DATASET)
+RESEARCH_DATASET_RIG_ID = "research_dataset_rig"
+RESEARCH_DATASET_CAMERA_IDS = ("dataset_left", "dataset_right")
+
+
 class SpatialMainCfg(_Cfg):
     enabled: bool = True
     targets: list[str] = ["wrist"]
+    calibration_source: Literal["physical", "research_dataset"] = CALIBRATION_SOURCE_PHYSICAL
     calibration_dir: str = "calibration"
-    rig_id: str = "default_rig"
+    rig_id: str = "default_rig"                       # PHYSICAL rig only; dataset mode selects its own rig
+    research_dataset_dir: str = "data/offline_calibration"
     allow_synthetic_calibration: bool = False
     subtract_half_pixel: bool = True
     recent_results: int = Field(50, ge=1)
     tick_ms: int = Field(50, ge=10)
     save_fusion_results: bool = True
+
+    @model_validator(mode="after")
+    def _source_isolation(self):
+        if self.calibration_source == CALIBRATION_SOURCE_PHYSICAL and self.rig_id == RESEARCH_DATASET_RIG_ID:
+            raise ValueError("physical calibration source cannot use the research dataset rig")
+        return self
 
 
 class SyncCfg(_Cfg):
@@ -154,6 +170,59 @@ class CalibrationQualityCfg(_Cfg):
     min_coverage_fraction: float = Field(0.35, ge=0, le=1)
     min_tilt_spread_deg: float = Field(10.0, ge=0)
     fix_k3: bool = True
+
+
+# ------------------------------------------------------------------- live stereo assistant
+class AssistantWorkspaceCfg(_Cfg):
+    min_m: list[float] = Field(default_factory=lambda: [-0.8, -0.8, 0.2])
+    max_m: list[float] = Field(default_factory=lambda: [0.8, 0.8, 1.6])
+
+    @model_validator(mode="after")
+    def _valid(self):
+        if len(self.min_m) != 3 or len(self.max_m) != 3:
+            raise ValueError("workspace min_m/max_m must have three components")
+        if not all(np.isfinite(self.min_m + self.max_m)):
+            raise ValueError("workspace bounds must be finite")
+        if any(b <= a for a, b in zip(self.min_m, self.max_m)):
+            raise ValueError("workspace max_m must be greater than min_m on every axis")
+        return self
+
+
+class AssistantSyncCfg(_Cfg):
+    max_skew_ms: float = Field(50.0, gt=0)
+    max_age_ms: float = Field(250.0, gt=0)
+    subtract_half_pixel: bool = True
+
+
+class AssistantQualityCfg(_Cfg):
+    max_epipolar_mean_px: float = Field(1.0, gt=0)
+    max_epipolar_max_px: float = Field(5.0, gt=0)
+    max_reproj_mean_px: float = Field(6.0, gt=0)
+    min_ray_angle_deg: float = Field(2.0, ge=0)
+    min_common_landmark_fraction: float = Field(0.6, ge=0, le=1)
+    min_common_volume_fraction: float = Field(0.5, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def _ordered(self):
+        if self.max_epipolar_mean_px > self.max_epipolar_max_px:
+            raise ValueError("max_epipolar_mean_px must be <= max_epipolar_max_px")
+        return self
+
+
+class AssistantGuidanceCfg(_Cfg):
+    min_confidence: float = Field(0.6, ge=0, le=1)
+    confirm_frames: int = Field(3, ge=1, le=60)
+    cooldown_ms: float = Field(2000.0, ge=0)
+    hysteresis: float = Field(0.1, ge=0, le=1)
+    lateral_step_m: float = Field(0.10, gt=0)
+    depth_step_m: float = Field(0.15, gt=0)
+
+
+class AssistantCfg(_Cfg):
+    workspace: AssistantWorkspaceCfg = AssistantWorkspaceCfg()
+    sync: AssistantSyncCfg = AssistantSyncCfg()
+    quality: AssistantQualityCfg = AssistantQualityCfg()
+    guidance: AssistantGuidanceCfg = AssistantGuidanceCfg()
 
 
 class SpatialCfg(_Cfg):
@@ -204,6 +273,7 @@ class Settings(BaseModel):
     camera: CameraCfg
     model: ModelCfg
     fusion: SpatialCfg = SpatialCfg()
+    assistant: AssistantCfg = AssistantCfg()
     root_dir: Path = ROOT_DIR
     sweeper_enabled: bool = True
 
@@ -215,6 +285,15 @@ class Settings(BaseModel):
     @property
     def calibration_root(self) -> Path:
         p = Path(self.fusion.spatial.calibration_dir)
+        return p if p.is_absolute() else self.root_dir / p
+
+    @property
+    def calibration_source(self) -> str:
+        return self.fusion.spatial.calibration_source
+
+    @property
+    def research_dataset_root(self) -> Path:
+        p = Path(self.fusion.spatial.research_dataset_dir)
         return p if p.is_absolute() else self.root_dir / p
 
     @property
@@ -244,6 +323,12 @@ class Settings(BaseModel):
             "model": {**self.model.model_dump(), "version_string": self.model_version_string()},
             "reconnect": t.client.reconnect.model_dump(),
             "max_buffered_bytes": t.client.max_buffered_bytes,
+            "assistant": self.assistant.model_dump(),
+            "calibration": {
+                "default_source": self.calibration_source,
+                "physical_rig_id": self.fusion.spatial.rig_id,
+                "research_dataset_rig_id": RESEARCH_DATASET_RIG_ID,
+            },
         }
 
 
@@ -270,7 +355,11 @@ def load_settings(config_dir: Path | str | None = None, env: Mapping[str, str] |
         logging_cfg["log_dir"] = env["SAGA_LOG_DIR"]
     fusion_path = cdir / "fusion.yaml"
     fusion = _yaml(fusion_path) if fusion_path.exists() else {}
-    if env.get("SAGA_CALIBRATION_DIR") or env.get("SAGA_RIG_ID") or env.get("SAGA_ALLOW_SYNTHETIC_CALIBRATION"):
+    assistant_path = cdir / "live_assistant.yaml"
+    assistant = _yaml(assistant_path) if assistant_path.exists() else {}
+    source_overrides = ("SAGA_CALIBRATION_DIR", "SAGA_RIG_ID", "SAGA_ALLOW_SYNTHETIC_CALIBRATION",
+                        "SAGA_CALIBRATION_SOURCE", "SAGA_RESEARCH_DATASET_DIR")
+    if any(env.get(k) for k in source_overrides):
         fusion = {**fusion, "spatial": dict(fusion.get("spatial", {}))}
         if env.get("SAGA_CALIBRATION_DIR"):
             fusion["spatial"]["calibration_dir"] = env["SAGA_CALIBRATION_DIR"]
@@ -278,8 +367,12 @@ def load_settings(config_dir: Path | str | None = None, env: Mapping[str, str] |
             fusion["spatial"]["rig_id"] = env["SAGA_RIG_ID"]
         if env.get("SAGA_ALLOW_SYNTHETIC_CALIBRATION"):
             fusion["spatial"]["allow_synthetic_calibration"] = env["SAGA_ALLOW_SYNTHETIC_CALIBRATION"].lower() in ("1", "true", "yes")
+        if env.get("SAGA_CALIBRATION_SOURCE"):
+            fusion["spatial"]["calibration_source"] = env["SAGA_CALIBRATION_SOURCE"]
+        if env.get("SAGA_RESEARCH_DATASET_DIR"):
+            fusion["spatial"]["research_dataset_dir"] = env["SAGA_RESEARCH_DATASET_DIR"]
     return Settings(
-        fusion=fusion,
+        fusion=fusion, assistant=assistant,
         server=server, session=app.get("session", {}), logging=logging_cfg, limits=app.get("limits", {}),
         thresholds=thr, camera=cam.get("camera", {}), model=cam["model"],
     )

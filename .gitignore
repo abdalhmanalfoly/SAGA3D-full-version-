@@ -31,3 +31,7 @@ captures/
 calibration/*
 !calibration/README.md
 !calibration/example_synthetic/
+
+# public offline-calibration dataset + generated outputs (reproducible via scripts/offline_calibration.py;
+# third-party images are NOT redistributed in Git)
+data/offline_calibration/

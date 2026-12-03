@@ -29,6 +29,9 @@ Contract Net allocation, gestures and Godot come later and consume the same mess
 | `services/logging_service.py` | JSONL event log (ts, session, sensor, event, reason); ring buffer for tests/diagnostics |
 | `services/observation_recorder.py` | Per-session JSONL of accepted observations (numbers only) |
 | `main.py` | App factory, REST API, static serving of `sensor-client/`, Origin policy |
+| `spatial/live_assistant_service.py` | Read-only adapter over already-buffered observations; builds the session stereo-assistant snapshot |
+| `spatial/stereo_assistant.py` | Five live metrics, calibrated geometry, sampled volume, green gates and evidence-based guidance |
+| `spatial/capture_pairs.py` | Atomic, numeric-only capture-pair manifests; never stores images or overwrites an existing mark/artifact |
 
 Logical agents stay modules in one process (per the brief). The Phase 1 "agents" are the browser
 **Sensor Agent** (A1) and the host's session/registry services; the Coordinator, Fusion, Gesture and World
@@ -91,3 +94,11 @@ through `FusionResult` (`POSE_UPDATE`) subscribers, the HTTP API and `fusion.jso
 result contract Phase 3/4 consume, measured (synthetic) results and the hardware validation still required are in **`docs/spatial.md`**.
 The Phase 2 limitation list is §11 there; it extends (and where noted supersedes) the list above — e.g. `logging.save_landmark_events` is now the master
 switch for all movement logs including `fusion.jsonl`.
+
+The live stereo assistant is also additive: `LiveAssistantService` reads the existing synchronizer
+buffers, computes metrics/geometry/guidance and exposes them through
+`GET /api/sessions/{id}/stereo-assistant`; the Sensor page polls it. No sensor WebSocket field, message
+or error code changed, and no image/video path was added. Capture-pair marks are metadata-only files
+under `calibration/<rig_id>/capture_pairs/`; they are separate from calibration artifacts and their
+history. See `docs/SAGA3D_LIVE_CALIBRATION_ASSISTANT.md`,
+`docs/SAGA3D_GUIDED_CAMERA_POSITIONING.md` and `docs/SAGA3D_PHASE2_LIVE_CALIBRATION_RUNBOOK.md`.

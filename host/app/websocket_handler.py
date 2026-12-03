@@ -80,6 +80,10 @@ async def _handle_hello(conn: SensorConnection, mgr: SessionManager, hello: Hell
     conn.session, conn.record = session, rec
     if previous is not None and previous is not conn:
         await previous.close(4001, "replaced by a newer connection")
+    try:
+        session.fusion.auto_bind_sensor(rec)
+    except Exception:
+        pass
     vision = mgr.settings.thresholds.vision
     reply = Registered(
         protocol_version=PROTOCOL_VERSION, message_type="REGISTERED", session_id=session.session_id,

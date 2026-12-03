@@ -55,7 +55,20 @@ const SHAPES = {
     client_time_ms: EPOCH,
     capabilities: T.obj({
       landmarks: T.list(LM_ID, 1, 32), max_update_hz: T.num(Number.MIN_VALUE, 120), inference: T.lit("on_device", "none"),
-      camera: T.nullable(T.obj({ facing: T.lit("user", "environment", "unknown"), width: DIM, height: DIM })),
+      camera: T.nullable((v) => {
+        if (v === null || typeof v !== "object" || Array.isArray(v)) return "must be an object";
+        const shape = {
+          facing: T.lit("user", "environment", "unknown"), width: DIM, height: DIM,
+          profile_key: T.nullable(T.str(/^[A-Za-z0-9_-]{4,64}$/, 64)),
+          label: T.nullable(T.str(null, 64)),
+        };
+        for (const k of Object.keys(v)) if (!(k in shape)) return `unexpected field '${k}'`;
+        for (const [k, rule] of Object.entries(shape)) {
+          if (!(k in v)) { if (k === "profile_key" || k === "label") continue; return `missing field '${k}'`; }
+          const p = rule(v[k]); if (p) return `${k}: ${p}`;
+        }
+        return null;
+      }),
       user_agent: T.nullable(T.str(null, 256)),
     }),
   }),

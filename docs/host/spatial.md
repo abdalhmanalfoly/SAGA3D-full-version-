@@ -21,6 +21,9 @@ host/app/spatial/
   filters.py             One Euro smoother + TrackSmoother (hold/expiry/reset) + lag measurement
   results.py             FusionResult (message_type POSE_UPDATE) - the contract Phase 3/4 consume
   service.py             per-session glue to the Phase 1 host (FusionService)
+  stereo_assistant.py    five live stereo metrics, calibrated geometry/volume, green gates, guidance
+  live_assistant_service.py  read-only adapter over synchronizer buffers -> session snapshot
+  capture_pairs.py       atomic numeric-only calibration capture-pair manifests (never images)
   synthetic.py           deterministic synthetic scenes (tests, selftest, example rig) - NOT for production use
 scripts/calibrate.py     operator CLI;  scripts/e2e_fusion_live.py  live synthetic end-to-end check
 ```
@@ -37,6 +40,12 @@ WebSocket handler --accepted observation entry--> FusionService.on_observation(e
  -> FusionEngine._triangulate     (DLT -> refine -> depth/angle/residual checks -> smoothing)
  -> FusionResult --> subscribers (Phase 3/4), GET /api/sessions/{id}/fusion, logs/sessions/<id>/fusion.jsonl
 FusionService.tick() every 50 ms  -> tracking-loss timing (no observations needed)
+
+Live assistant (read-only; no additional WebSocket or image transport):
+ObservationSynchronizer buffers -> LiveAssistantService.snapshot
+  -> assess (five metrics + calibrated geometry + sampled volume)
+  -> GuidanceEngine (confirmation/hysteresis/cooldown)
+  -> GET /api/sessions/{id}/stereo-assistant -> Sensor page panel
 ```
 A fusion bug cannot break sensor ingestion: the handler catches and logs it (`fusion_error` event). Phase 1 message
 fields, error codes and tests are unchanged; `POSE_UPDATE` is a new *host-internal* result type that sensors never receive.
@@ -211,7 +220,17 @@ set `smoothing.enabled: false` to bypass.
 
 `GET /api/sessions/{id}/fusion` · `GET /api/sessions/{id}/calibration` · `POST …/calibration/bindings {sensor_id, camera_id|null}` ·
 `POST …/calibration/invalidate {camera_id|sensor_id, reason}` · `POST …/calibration/reload`. State-changing calls honour the Origin policy. The operator page shows fusion state, bindings and these actions.
-Environment: `SAGA_CALIBRATION_DIR`, `SAGA_RIG_ID`, `SAGA_ALLOW_SYNTHETIC_CALIBRATION`. Thresholds: `config/fusion.yaml` (all commented; **all are starting points**).
+
+Live assistant additions: `GET /api/sessions/{id}/stereo-assistant` (five metrics, geometry, sampled
+volume, guidance, per-sensor status, recent errors) and
+`POST …/calibration/capture-mark {pair_token, sensor_id, filename, image_width, image_height, captured_at_ms}`.
+The capture mark stores only a local filename reference and numeric metadata under
+`<calibration_root>/<rig_id>/capture_pairs/<pair_token>/`; two distinct sensors in one active session
+commit one immutable `pair.json`. It never uploads images and never overwrites an artifact, history file
+or existing pair. The assistant endpoint returns 404 when spatial fusion is disabled. Its thresholds are
+in `config/live_assistant.yaml` and are exposed through `/api/client-config`.
+
+Environment: `SAGA_CALIBRATION_DIR`, `SAGA_RIG_ID`, `SAGA_ALLOW_SYNTHETIC_CALIBRATION`. Thresholds: `config/fusion.yaml` and `config/live_assistant.yaml` (all commented; **all are starting points**).
 
 ## 10. Measured results (SYNTHETIC — see the caveat at the top)
 
@@ -258,6 +277,7 @@ Known limitations (by design or discovered while testing):
 * **Timing.** No hardware sync; skew accuracy is limited by the delay-difference approximation and the browser capture-time fallback. A moving hand makes skew a position error (≈ speed × skew).
 * **Hand identity.** Single participant; the left/right label is noisy and its mirroring convention is unverified on hardware (`flip_handedness`), so a label flip resets smoothing and conflicting labels are refused.
 * **Camera motion is not detected automatically**; invalidate manually. Phone autofocus, OIS/EIS crop and zoom can change intrinsics between calibration and use.
+* **Live assistant guidance is qualitative.** The sampled working-volume percentage is a grid-projection estimate, not an exact 3-D overlap or object mask. Suggested step sizes are starting points, confidence is a priority/stability weight (not a probability), and no recommendation moves hardware automatically.
 * **Lens model** is the standard OpenCV model; ultra-wide/fisheye lenses need a different model (not implemented).
 * **Board quality** (flatness, printed square error) maps directly into scale/shape errors. Camera pose from a fronto-parallel board is ambiguous (warned, not blocked).
 * The half-pixel convention (`x_px − 0.5`) follows documented MediaPipe/OpenCV conventions but was not checked on hardware (impact ≤ 0.5 px).

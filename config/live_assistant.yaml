@@ -1,0 +1,27 @@
+# Phase 2 live stereo assistant (Sensor page). All values are STARTING POINTS for the real rig.
+# The configured workspace is the operator's intended hand-tracking region in the calibration/world
+# frame (metres). It is NOT an ideal camera placement and no universal baseline/angle is implied.
+workspace:
+  min_m: [-0.8, -0.8, 0.2]
+  max_m: [0.8, 0.8, 1.6]
+
+sync:
+  max_skew_ms: 50          # same starting point as fusion.sync.max_skew_ms
+  max_age_ms: 250          # same starting point as fusion.sync.max_observation_age_ms
+  subtract_half_pixel: true   # Phase-1 edge-origin px -> OpenCV centre-origin px
+
+quality:
+  max_epipolar_mean_px: 1.0    # mean point-to-epipolar-line error over corresponding landmarks
+  max_epipolar_max_px: 5.0     # reject a correspondence above this before triangulation
+  max_reproj_mean_px: 6.0      # same starting point as fusion.triangulation.max_reprojection_error_px
+  min_ray_angle_deg: 2.0       # below this, depth is unreliable
+  min_common_landmark_fraction: 0.60
+  min_common_volume_fraction: 0.50
+
+guidance:
+  min_confidence: 0.60
+  confirm_frames: 3            # consecutive observations before a new recommendation is shown
+  cooldown_ms: 2000            # do not flap between physical adjustments
+  hysteresis: 0.10             # a replacement recommendation must be clearly more confident
+  lateral_step_m: 0.10         # qualitative suggested step, not a measured required move
+  depth_step_m: 0.15

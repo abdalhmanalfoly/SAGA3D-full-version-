@@ -46,6 +46,30 @@ class Target(_Model):
     unit: Literal["m"]
 
 
+class Provenance(_Model):
+    """Optional, explicit origin of a calibration. Absent = operator/physical workflow.
+
+    ``research_dataset`` artifacts are REAL images from a documented external dataset. They are NOT
+    synthetic examples and NOT the operator's physical cameras. Keeping this block inside the artifact
+    makes the origin visible to every consumer of the calibration store.
+    """
+
+    source_kind: Literal["research_dataset", "physical"]
+    dataset_id: str = Field(max_length=64)
+    dataset_name: str = Field(max_length=200)
+    source_url: str = Field(max_length=500)
+    reference_project: str | None = Field(default=None, max_length=500)
+    license: str = Field(max_length=300)
+    original_camera_id: str = Field(max_length=64)
+    original_image_prefix: str | None = Field(default=None, max_length=64)
+    image_size: list[int] = Field(min_length=2, max_length=2)
+    square_size_documented: bool
+    square_size_assumed_m: float | None = Field(default=None, gt=0)
+    synchronization: str = Field(max_length=300)
+    calibration_method: str = Field(max_length=500)
+    notes: str | None = Field(default=None, max_length=500)
+
+
 class RejectedSample(_Model):
     name: str = Field(max_length=200)
     reason: str = Field(max_length=200)
@@ -90,6 +114,7 @@ class _Base(_Model):
     distortion: list[float]
     quality: Quality
     validity: Validity = Validity()
+    provenance: Provenance | None = None
 
     @field_validator("calibration_version")
     @classmethod

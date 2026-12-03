@@ -107,6 +107,13 @@ The sensor protocol is unchanged in Phase 2. `POSE_UPDATE` (the fusion result) i
 receive; its contract is in `docs/spatial.md` §7 (examples in `docs/examples/fusion/`). Sensors' pixel landmarks (`x_px`, edge-origin) are converted
 to OpenCV pixel coordinates by the fusion engine (`x_px − 0.5`).
 
+The live stereo assistant likewise adds **no WebSocket message or field**. It exposes numeric landmark
+assessment and guidance through the session REST endpoint
+`GET /api/sessions/{id}/stereo-assistant`, reading observations already accepted through this protocol.
+`POST /api/sessions/{id}/calibration/capture-mark` accepts only a local filename reference and numeric
+metadata for an atomic capture pair; image bytes, video and landmark arrays are not accepted or stored.
+All WebSocket invariants (`1.0`, strict fields, size limit, rejection codes) remain exactly as above.
+
 ## Examples
 
 Each file is validated by the tests: [`docs/examples/`](examples/).

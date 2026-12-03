@@ -77,6 +77,9 @@ class CameraInfo(_Msg):
     facing: Literal["user", "environment", "unknown"]
     width: Dim
     height: Dim
+    # Optional physical-camera identity hints. These identify a stream/profile, not geometric calibration.
+    profile_key: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{4,64}$", max_length=64)] | None = None
+    label: Annotated[str, StringConstraints(max_length=64)] | None = None
 
 
 class Capabilities(_Msg):

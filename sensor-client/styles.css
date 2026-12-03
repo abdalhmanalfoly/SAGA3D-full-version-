@@ -8,9 +8,10 @@ label { display: grid; gap: 4px; }
 input, select, button { font: inherit; padding: 8px; }
 .buttons { display: flex; gap: 8px; } .buttons button { flex: 1; }
 .state { font-weight: 600; padding: 6px 10px; border-radius: 6px; background: #e5e7eb33; border-left: 6px solid var(--mut); }
-.state[data-state="detecting"], .state[data-state="connected"] { border-color: var(--ok); }
-.state[data-state="model_loading"], .state[data-state="requesting_camera"], .state[data-state="disconnected"] { border-color: var(--warn); }
-.state[data-state="permission_denied"], .state[data-state="camera_unavailable"] { border-color: var(--bad); }
+.state[data-state="detecting"], .state[data-state="connected"], .state[data-state="ready"] { border-color: var(--ok); }
+.state[data-state="model_loading"], .state[data-state="requesting_camera"], .state[data-state="disconnected"], .state[data-state="degraded"] { border-color: var(--warn); }
+.state[data-state="permission_denied"], .state[data-state="camera_unavailable"], .state[data-state="invalid"] { border-color: var(--bad); }
+.state[data-state="unavailable"] { border-color: var(--mut); }
 .stage { position: relative; background: #000; aspect-ratio: 4/3; border-radius: 8px; overflow: hidden; }
 .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .mirror { transform: scaleX(-1); }
@@ -24,3 +25,36 @@ th, td { border: 1px solid #9ca3af55; padding: 4px 6px; text-align: left; }
 .pill { padding: 1px 8px; border-radius: 10px; color: #fff; }
 .pill.online { background: var(--ok); } .pill.degraded { background: var(--warn); }
 .pill.offline, .pill.disconnected { background: var(--bad); }
+
+.assistant { margin-top: 20px; border-top: 2px solid #9ca3af55; padding-top: 12px; }
+.assistant h2 { font-size: 1.05rem; margin: 4px 0 8px; }
+.assistant h3 { font-size: .95rem; margin: 16px 0 6px; }
+.assistant-controls { margin: 8px 0 12px; }
+.assistant-controls [hidden] { display: none !important; }
+.metric-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.metric { border: 1px solid #9ca3af55; border-left: 6px solid var(--mut); border-radius: 8px; padding: 8px; background: #9ca3af12; }
+.metric[data-state="ok"] { border-left-color: var(--ok); }
+.metric[data-state="warn"] { border-left-color: var(--warn); }
+.metric[data-state="bad"], .metric[data-state="invalid"] { border-left-color: var(--bad); }
+.metric h3 { margin: 0 0 4px; font-size: .82rem; color: var(--mut); }
+.metric-value { font-size: 1.05rem; font-weight: 700; margin: 0 0 4px; overflow-wrap: anywhere; }
+.metric-detail { margin: 0; font-size: .8rem; color: var(--mut); overflow-wrap: anywhere; }
+.camera-cards { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.camera-card { border: 1px solid #9ca3af55; border-left: 6px solid var(--mut); border-radius: 8px; padding: 8px; }
+.camera-card[data-state="ok"] { border-left-color: var(--ok); }
+.camera-card[data-state="warn"] { border-left-color: var(--warn); }
+.camera-card h3 { margin-top: 0; }
+.stats.compact { grid-template-columns: max-content 1fr; font-size: .85rem; }
+.assistant-code { font: 700 1rem/1.3 ui-monospace, monospace; margin: 0 0 6px; }
+.reasons { font-size: .85rem; padding-left: 20px; }
+pre { font-size: .75rem; max-height: 18em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.workflow { margin: 12px 0; padding: 10px; border: 1px solid #9ca3af55; border-radius: 8px; background: #9ca3af0d; }
+.workflow h3 { margin: 0 0 8px; font-size: .95rem; }
+.workflow .buttons { margin: 6px 0; }
+.workflow select, .workflow input[type="number"], .workflow input[type="text"] { width: 100%; }
+#physical-workflow[hidden] { display: none !important; }
+.state[data-state="DETECTING"], .state[data-state="VALIDATING"] { border-color: var(--warn); }
+.state[data-state="NEEDS_INTRINSICS"], .state[data-state="NEEDS_STEREO_CALIBRATION"] { border-color: var(--warn); }
+.state[data-state="READY"] { border-color: var(--ok); }
+.state[data-state="ERROR"] { border-color: var(--bad); }

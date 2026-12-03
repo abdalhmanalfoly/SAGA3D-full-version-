@@ -8,6 +8,9 @@ scripts/run_tests.sh          # everything below
 cd sensor-client && node --test tests/*.test.mjs     # browser logic
 ```
 
+On Windows with the project venv, use `.venv\Scripts\python.exe -m pytest` (and
+`node --test tests/*.test.mjs` from `sensor-client`).
+
 | Area | Where |
 |---|---|
 | Message validation: valid/malformed, NaN/∞, ranges, confidence, timestamps, sizes, extra fields, examples | `host/tests/test_protocol_validation.py` |
@@ -23,6 +26,10 @@ cd sensor-client && node --test tests/*.test.mjs     # browser logic
 | **Phase 2** synchronization (windows, skew, stale, out-of-order, clock offset, bounded buffers, gaps) and filters (noise/lag, hold/expiry, resets) | `host/tests/test_spatial_sync_filters.py` |
 | **Phase 2** fusion engine: every status, outlier handling, never-falsely-trusted cases, hold/loss, recovery, calibration lifecycle, result contract | `host/tests/test_spatial_fusion.py` |
 | **Phase 2** through the real host: WebSocket sensors → fusion → API, bindings, invalidation, tick-driven loss, fault isolation, logs | `host/tests/test_spatial_integration.py` |
+| Live stereo assistant: five metrics, invalid/missing calibration, epipolar rejection, sync/ambiguity, volume sampling, guidance confirmation/hysteresis/cooldown, real WebSocket → REST, disabled fusion | `host/tests/test_live_assistant.py` |
+| Atomic capture-pair manifests: two marks, metadata-only/no images, idempotence, path safety, session mismatch, API 404/409/422 behavior | `host/tests/test_capture_pairs.py` |
+| Offline public-image calibration: dataset validation, monocular/rig/stereo/epipolar/triangulation gates (software evidence only) | `host/tests/test_offline_calibration.py` and `scripts/offline_calibration.py` |
+| Assistant UI green-gate classification, unavailable/degraded transitions, metadata-only capture/calibration actions | `sensor-client/tests/assistant_panel.test.mjs` |
 | Live two-sensor run against a running host (uses the real browser `SensorLink`, synthetic landmarks) | `sensor-client/tests/e2e_live.mjs` (manual: `node tests/e2e_live.mjs http://localhost:8765`) |
 
 Phase 2 live synthetic run (real clock, real 50 ms tick; needs the example rig):
@@ -69,4 +76,20 @@ a webcam can usually be opened by only one tab at a time).
 12. **Calibration frame.** With the camera running press *Save calibration frame*: a PNG named `<sensor>_<W>x<H>_<time>.png`
     downloads to the device, its size equals the stream resolution, and the network tab shows no upload.
 
-Record the browser, device, OS and results for each step when you run it. Physical calibration/fusion validation: `docs/spatial.md` §3 and §11.
+13. **Live assistant without calibration.** With two sensors connected but no valid operator calibration, expect a gray
+    `NOT_CALIBRATED`/unavailable banner, no fabricated baseline/rotation/volume, and a `RECALIBRATE` guidance code. No
+    metric card may be green and the network panel must show no image/upload request.
+14. **Atomic capture marks.** Save one frame on each sensor page, type the same pair token on both, and press *Mark saved frame
+    in pair*. Expect `pending` after the first mark and `complete` after the second; inspect
+    `calibration/<rig>/capture_pairs/<token>/pair.json` and confirm it references two distinct sensor filenames,
+    `images_uploaded: false`, and no PNG in that directory. Reusing conflicting metadata must return 409 and leave the file unchanged.
+15. **Validity and recovery.** With a valid operator calibration and two cameras, confirm the five metric cards, geometry,
+    volume and guidance come from the live snapshot. Stop one camera and expect degraded/not-ready rather than green; restart it
+    and confirm recovery. A stale or invalid observation must not turn a metric green.
+16. **Invalidation.** Press *Invalidate this camera* only after a physical move (or on a disposable test artifact). Expect the
+    calibration state to become recalibration-required and geometry to disappear; reload must not resurrect the invalid artifact.
+    With no calibration and no hand, guidance must never claim a camera direction from image content.
+
+Record the browser, device, OS and results for each step when you run it. Physical calibration/fusion validation: `docs/spatial.md` §3 and §11;
+the operator sequence is in `docs/SAGA3D_PHASE2_LIVE_CALIBRATION_RUNBOOK.md`; guidance semantics are in
+`docs/SAGA3D_GUIDED_CAMERA_POSITIONING.md`.
