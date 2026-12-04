@@ -1,4 +1,4 @@
-﻿# Phase 3 handoff: coordination + gesture
+# Phase 3 handoff: coordination + gesture
 
 ## 1. What changed in the repository
 ```
@@ -77,7 +77,7 @@ SCENARIO 1b_only_poor_geometry
 +   10 ms  DEGRADED   NO_SET_INSUFFICIENT_GEOMETRY no feasible set; first-failure counts: INSUFFICIENT_VIEW_ANGLEx1
 final state=DEGRADED lease=None counters={'offers_accepted': 2, 'task_rejected': 1, 'degraded_entered': 1}
 ```
-### Scenario 5a: excessive reprojection error â†’ new set
+### Scenario 5a: excessive reprojection error → new set
 ```
 ====================================================================================================
 SCENARIO 5a_fusion_failure_recoverable
@@ -134,7 +134,7 @@ SCENARIO 5a_fusion_failure_recoverable
 +  840 ms  FUSION     ACCEPTED (TRACKING_MULTI_VIEW) rms=0.00px reason=None consecutive_poor=0
 final state=ACTIVE_LEASE lease=('cam_a', 'cam_d') counters={'offers_accepted': 12, 'awards': 3, 'fusion_verdict:ACCEPTED': 56, 'fusion_verdict:POOR_QUALITY': 6}
 ```
-### Scenario 5b: nothing is consistent â†’ bounded retries, DEGRADED, never a trusted result
+### Scenario 5b: nothing is consistent → bounded retries, DEGRADED, never a trusted result
 ```
 ====================================================================================================
 SCENARIO 5b_fusion_failure_unrecoverable

@@ -1,4 +1,4 @@
-﻿# Phase 3 Developer Guide (Updated Markdown Reference)
+# Phase 3 Developer Guide (Updated Markdown Reference)
 
 **Status:** Phase 3 software implementation is complete in this repository. **Real-camera / human / Godot operational validation is NOT RUN.**  
 **Updated:** 2026-12-04 (based on actual repository state and rerun tests).  

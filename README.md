@@ -1,4 +1,4 @@
-﻿# SAGA 3D Phase 4 â€” Godot world adapter + grab/move/release demo
+# SAGA 3D Phase 4 — Godot world adapter + grab/move/release demo
 #
 # This is the CONSOLIDATED main development workspace for all of SAGA 3D:
 #   Phase 1  sensor acquisition      -> sensor-client/ + host/app (sensor, registry, protocol)
@@ -15,7 +15,7 @@
                      coordination + gesture agent (Phase 3)
                     |   (world adapter attaches per session at runtime)
                     v
-     adapter/        /ws/world for Godot â€” one client per session, validated wire,
+     adapter/        /ws/world for Godot — one client per session, validated wire,
                      one rig->Godot transform, bounded queues, ack discipline
                     |   ws://127.0.0.1:8765/ws/world?session=<id>
                     v

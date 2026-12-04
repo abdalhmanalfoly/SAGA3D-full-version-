@@ -1,4 +1,4 @@
-﻿# PHASE 3 - HUMAN ACTION CHECKLIST (hardware + validation, no new installs)
+# PHASE 3 - HUMAN ACTION CHECKLIST (hardware + validation, no new installs)
 
 Phase 3 code is complete in-repo and automated tests pass; this checklist covers the **physical** work still required. **No new hardware, no new service.** All real-camera/human/Godot steps are **NOT RUN** until you execute them and capture evidence.
 
