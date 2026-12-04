@@ -20,14 +20,21 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import WebSocket
+from fastapi import HTTPException, Request, WebSocket
+from pydantic import BaseModel, ConfigDict, Field
 
-from .bridge import SessionWorld
+from .bridge import RuntimeConfigError, SessionWorld
 from .config import WorldConfig, load_world_config, host_root
 from .protocol import WORLD_PROTOCOL_VERSION
 from .server import WorldSocketSession
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class GestureConfigRequest(BaseModel):
+    """Validated per-session threshold overrides (P3-D2); unknown/contract keys are refused by the agent."""
+    model_config = ConfigDict(extra="forbid")
+    overrides: dict[str, Any] = Field(default_factory=dict)
 
 
 def _import_p3_host():
@@ -84,6 +91,22 @@ def create_phase4_app(world_cfg: WorldConfig | None = None) -> Any:
     coordinations: dict[str, SessionCoordination | _FallbackCoordination] = {}
     app.state.saga4 = {"worlds": worlds, "coordinations": coordinations, "cfg": cfg}
 
+    def _check_origin(request: Request) -> None:
+        allowed = settings.server.allowed_origins
+        origin = request.headers.get("origin")
+        if allowed and origin is not None and origin not in allowed:
+            events.log("http_origin_rejected", severity="warning", reason="origin_not_allowed",
+                       origin=origin, path=str(request.url.path))
+            raise HTTPException(403, "origin not allowed")
+
+    def _world_for(session_id: str) -> SessionWorld:
+        if manager.get(session_id) is None:
+            raise HTTPException(404, "unknown session")
+        world = worlds.get(session_id)
+        if world is None:
+            raise HTTPException(409, "world adapter is not attached to this session")
+        return world
+
     def _coordinator_source(sc):
         """Trust is UNTRUSTED only when the Phase 3 coordinator is explicitly in DEGRADED."""
         def source():
@@ -99,8 +122,8 @@ def create_phase4_app(world_cfg: WorldConfig | None = None) -> Any:
 
     original_create = manager.create_session
 
-    def wrapped_create():
-        session = original_create()
+    def wrapped_create(session_id: str | None = None):
+        session = original_create(session_id) if session_id is not None else original_create()
         sid = session.session_id
         sc: SessionCoordination | _FallbackCoordination = _FallbackCoordination()
         if session.fusion is not None:
@@ -164,6 +187,37 @@ def create_phase4_app(world_cfg: WorldConfig | None = None) -> Any:
                 session.fusion.engine.subscribe(world.on_fusion_result)  # late attach (test-only path)
             worlds[sid] = world
         await WorldSocketSession(ws, world, cfg, sid).run()
+
+    # ---------------------------------------------------------------- runtime gesture tuning (P3-D2)
+    @app.get("/api/sessions/{session_id}/world-status")
+    async def get_world_status(session_id: str):
+        """Gesture/world state for the operator page (Phase 3 is observable without Godot)."""
+        return _world_for(session_id).world_status()
+
+    @app.get("/api/sessions/{session_id}/gesture-config")
+    async def get_gesture_config(session_id: str):
+        return _world_for(session_id).gesture_config_snapshot()
+
+    @app.post("/api/sessions/{session_id}/gesture-config")
+    async def set_gesture_config(session_id: str, body: GestureConfigRequest, request: Request):
+        """Validated hot-swap: applies without restart; hysteresis/ack contract remain enforced."""
+        _check_origin(request)
+        world = _world_for(session_id)
+        try:
+            return world.apply_gesture_config(body.overrides, source="rest")
+        except RuntimeConfigError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except ValueError as exc:                                  # GestureConfigError (unknown / invalid / contract)
+            raise HTTPException(422, str(exc)) from None
+
+    @app.post("/api/sessions/{session_id}/gesture-config/reset")
+    async def reset_gesture_config(session_id: str, request: Request):
+        _check_origin(request)
+        world = _world_for(session_id)
+        try:
+            return world.reset_gesture_config()
+        except RuntimeConfigError as exc:
+            raise HTTPException(409, str(exc)) from None
 
     # ---------------------------------------------------------------- ~20 Hz tick task
     async def ticker() -> None:

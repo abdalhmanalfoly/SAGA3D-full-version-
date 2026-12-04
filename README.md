@@ -1,4 +1,4 @@
-# SAGA 3D Phase 4 — Godot world adapter + grab/move/release demo
+﻿# SAGA 3D Phase 4 â€” Godot world adapter + grab/move/release demo
 #
 # This is the CONSOLIDATED main development workspace for all of SAGA 3D:
 #   Phase 1  sensor acquisition      -> sensor-client/ + host/app (sensor, registry, protocol)
@@ -15,7 +15,7 @@
                      coordination + gesture agent (Phase 3)
                     |   (world adapter attaches per session at runtime)
                     v
-     adapter/        /ws/world for Godot — one client per session, validated wire,
+     adapter/        /ws/world for Godot â€” one client per session, validated wire,
                      one rig->Godot transform, bounded queues, ack discipline
                     |   ws://127.0.0.1:8765/ws/world?session=<id>
                     v
@@ -55,8 +55,8 @@ adapter/saga4_world/   Phase 4: bridge+protocol+transform+status+attach (the who
 config/                host configs (app/camera/thresholds/fusion/gesture/coordination.yaml)
                        + world.yaml (thresholds, transform, constraints; tunable, documented)
 godot/                 Godot 4.3 project (world_client is the validation gate)
-tests/                 54 adapter tests (unit + REAL-server e2e)
-host/tests/            357 host tests (protocol, registration, fusion, calibration, gesture, coordination)
+tests/                 adapter/bridge/protocol/e2e tests (run with pytest)
+host/tests/            host tests (protocol, registration, fusion, calibration, gesture, coordination)
 scripts/               run_host.py (Windows launcher), calibrate.py, fetch_assets.sh, smoke_consolidated.py, ...
 calibration/           calibration outputs (real data git-ignored; synthetic example committed)
 docs/                  protocol/coordinates/setup/testing/demo/architecture + host/ (phase 1-3 docs)
@@ -70,3 +70,4 @@ docs/                  protocol/coordinates/setup/testing/demo/architecture + ho
 * Everything is honest about hardware: the calibration/fusion/gesture pipeline is fully
   synthetic-validated, but nothing has been validated on physical cameras yet
   (see docs/PHASE4_MAIN_WORKSPACE_MIGRATION_REPORT.md and PHASE4_IMPLEMENTATION_REPORT.md).
+

@@ -33,6 +33,21 @@
       <dt>Skew / reproj. error / ray angle</dt><dd id="f-metrics">—</dd><dt>Quality</dt><dd id="f-quality">—</dd>
       <dt>Held estimate</dt><dd id="f-held">—</dd><dt>Warnings</dt><dd id="f-warn">—</dd>
     </dl>
+    <h2>Gesture (Phase 3)</h2>
+    <p id="gest-state" class="state" data-state="stopped">no world session</p>
+    <p id="gest-detail">—</p>
+    <dl class="stats">
+      <dt>World client connected</dt><dd id="g-world">—</dd>
+      <dt>Gesture config revision</dt><dd id="g-rev">—</dd>
+      <dt>Last fusion status</dt><dd id="g-fusion">—</dd>
+    </dl>
+    <div class="buttons">
+      <input id="g-confirm" placeholder="confirm_ms" inputmode="decimal">
+      <input id="g-reach" placeholder="reach_enter_m" inputmode="decimal">
+      <button id="g-apply" title="Apply validated thresholds without restarting the host">Apply tuning</button>
+      <button id="g-reset" title="Restore the session's startup thresholds">Reset tuning</button>
+    </div>
+    <p id="g-msg">—</p>
     <h2>Calibration</h2>
     <p id="cal-summary">—</p>
     <div class="buttons">

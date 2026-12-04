@@ -262,3 +262,64 @@ def test_unknown_session_refused(saga_server):
                 await asyncio.wait_for(ws.recv(), timeout=5)
 
     run_on_loop(saga_server, flow())
+
+
+def test_gesture_config_rest_get_apply_reject_reset(saga_server):
+    """P3-D2 over the real HTTP surface: no restart, validation and contract fields enforced."""
+    port = saga_server["port"]
+    session = create_session(saga_server["app"])
+    base_url = f"http://127.0.0.1:{port}/api/sessions/{session}/gesture-config"
+    with httpx.Client(timeout=5) as c:
+        r = c.get(base_url)
+        assert r.status_code == 200
+        start = r.json()
+        assert start["session_id"] == session and start["revision"] == 0
+        assert "confirm_ms" in start["tunable_fields"] and "require_adapter_ack" in start["contract_fields"]
+
+        r = c.post(base_url, json={"overrides": {"confirm_ms": 90.0, "reach_enter_m": 0.11}})
+        assert r.status_code == 200, r.text
+        applied = r.json()
+        assert applied["revision"] == 1 and applied["source"] == "rest"
+        assert applied["config"]["confirm_ms"] == 90.0 and applied["config"]["reach_enter_m"] == 0.11
+
+        # hysteresis and contract fields are refused by validation, never silently applied
+        assert c.post(base_url, json={"overrides": {"pinch_enter_ratio": 0.99}}).status_code == 422
+        assert c.post(base_url, json={"overrides": {"require_adapter_ack": False}}).status_code == 422
+        assert c.post(base_url, json={"overrides": {"not_a_field": 1}}).status_code == 422
+        assert c.get(base_url).json()["revision"] == 1
+
+        r = c.post(base_url + "/reset")
+        assert r.status_code == 200 and r.json()["revision"] == 2 and r.json()["source"] == "startup"
+        assert r.json()["config"]["confirm_ms"] == start["config"]["confirm_ms"]
+
+
+def test_gesture_config_rest_unknown_session_is_404(saga_server):
+    port = saga_server["port"]
+    with httpx.Client(timeout=5) as c:
+        assert c.get(f"http://127.0.0.1:{port}/api/sessions/sess_nope123/gesture-config").status_code == 404
+        assert c.post(f"http://127.0.0.1:{port}/api/sessions/sess_nope123/gesture-config",
+                      json={"overrides": {"confirm_ms": 90.0}}).status_code == 404
+
+
+def test_world_status_exposes_gesture_state_for_operator(saga_server):
+    port = saga_server["port"]
+    session = create_session(saga_server["app"])
+    with httpx.Client(timeout=5) as c:
+        r = c.get(f"http://127.0.0.1:{port}/api/sessions/{session}/world-status")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["session_id"] == session
+        assert body["status"]["gesture_state"] == "IDLE"
+        assert body["status"]["world_connected"] is False
+        assert body["gesture_config"]["revision"] == 0
+        assert c.get(f"http://127.0.0.1:{port}/api/sessions/sess_nope123/world-status").status_code == 404
+
+
+def test_explicit_session_id_still_attaches_the_world_bridge(saga_server):
+    """run_host.py --session demo1 relies on the wrapped manager accepting the id."""
+    app = saga_server["app"]
+    session = app.state.manager.create_session("demo1")
+    assert session.session_id == "demo1"
+    assert "demo1" in app.state.saga4["worlds"]
+    with pytest.raises(ValueError):
+        app.state.manager.create_session("demo1")

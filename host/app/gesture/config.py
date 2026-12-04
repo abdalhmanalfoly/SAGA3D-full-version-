@@ -77,6 +77,38 @@ class GestureCfg:
             raise GestureConfigError("tracking_lost_report_ms must be <= grab_loss_timeout_ms")
         return self
 
+    # ------------------------------------------------------------------ runtime tuning
+    def as_dict(self) -> dict[str, Any]:
+        """JSON-safe copy of every config value (used by the runtime-control API and tests)."""
+        return dataclasses.asdict(self)
+
+    def with_overrides(self, overrides: Mapping[str, Any]) -> "GestureCfg":
+        """Return a validated copy with perception/tuning fields replaced.
+
+        The world-adapter handshake fields (``require_adapter_ack``, ``release_ack_required`` and
+        their timeouts) are deliberately NOT runtime-tunable: they are part of the Phase 3/4
+        contract and are set once from ``config/world.yaml``.  Every other field is validated by
+        ``validate()``, so the hysteresis rules cannot be bypassed.
+        """
+        if not isinstance(overrides, Mapping):
+            raise GestureConfigError("overrides must be a mapping of config field -> value")
+        unknown = set(overrides) - {f.name for f in dataclasses.fields(GestureCfg)}
+        if unknown:
+            raise GestureConfigError(f"unknown gesture config keys {sorted(unknown)}")
+        contract_fields = set(overrides) & CONTRACT_FIELDS
+        if contract_fields:
+            raise GestureConfigError(
+                f"world-adapter contract fields are not runtime-tunable: {sorted(contract_fields)}")
+        data = self.as_dict()
+        data.update(overrides)
+        return GestureCfg(**data).validate()
+
+
+# Fields set from config/world.yaml gesture_overrides.  Changing them while a session is live
+# could silently disable the ack discipline, so the runtime API refuses them.
+CONTRACT_FIELDS = frozenset({"require_adapter_ack", "ack_timeout_ms", "release_ack_required", "release_ack_timeout_ms"})
+TUNABLE_FIELDS = frozenset(f.name for f in dataclasses.fields(GestureCfg)) - CONTRACT_FIELDS
+
 
 def gesture_config_from_mapping(data: Mapping[str, Any] | None) -> GestureCfg:
     data = dict(data or {})

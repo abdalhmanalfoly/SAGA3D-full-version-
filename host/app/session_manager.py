@@ -75,14 +75,25 @@ class SessionManager:
         self.sessions: dict[str, Session] = {}
 
     # ------------------------------------------------------------------ lifecycle
-    def create_session(self) -> Session:
+    def create_session(self, session_id: str | None = None) -> Session:
+        """Create a session. ``session_id`` is optional; when given it must be a valid wire id
+        (``^[A-Za-z0-9_-]{4,64}$``) and unique. This is what ``run_host.py --session demo1`` uses so
+        the operator/sensor/Godot URLs can be prepared before the host starts."""
         active = sum(1 for s in self.sessions.values() if s.state == "active")
         if active >= self.settings.session.max_sessions:
             raise SessionLimitError("maximum number of active sessions reached")
-        while True:
-            sid = "sess_" + secrets.token_hex(4)
-            if sid not in self.sessions:
-                break
+        if session_id is not None:
+            import re
+            if not re.fullmatch(r"[A-Za-z0-9_-]{4,64}", session_id):
+                raise ValueError("session_id must match ^[A-Za-z0-9_-]{4,64}$")
+            if session_id in self.sessions:
+                raise ValueError(f"session {session_id!r} already exists")
+            sid = session_id
+        else:
+            while True:
+                sid = "sess_" + secrets.token_hex(4)
+                if sid not in self.sessions:
+                    break
         session = Session(sid, self.settings, self.clock, self.events)
         self.sessions[sid] = session
         self.events.log("session_created", session_id=sid)

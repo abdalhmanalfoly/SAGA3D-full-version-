@@ -38,6 +38,8 @@ class P3:
         self.load_gesture_config = gesture_config.load_gesture_config
         self.GestureCfg = gesture_config.GestureCfg
         self.GestureConfigError = gesture_config.GestureConfigError
+        self.CONTRACT_FIELDS = gesture_config.CONTRACT_FIELDS
+        self.TUNABLE_FIELDS = gesture_config.TUNABLE_FIELDS
         self.AuditLog = coordination_audit.AuditLog
 
     # ------------------------------------------------------------------ config

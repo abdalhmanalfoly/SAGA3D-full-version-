@@ -85,6 +85,7 @@ class GestureAgent:
         self.state = S.IDLE
         self._epoch = 0
         self._n = 0
+        self.config_revision = 0
         self._full_reset()
         self.stopped = False
         self.inhibit: str | None = None
@@ -115,12 +116,29 @@ class GestureAgent:
         self._grab_req_id: str | None = None
         self._awaiting_ack_since: int | None = None
         self._confirmed = False
+        self._grab_started_at: int | None = None
+        self._grab_confirm_ms = 0.0
+        self._grab_ratio: float | None = None
         self._released_at: int | None = None
         self._release_event_id: str | None = None
         self._release_acked = False
 
     def _count(self, name: str) -> None:
         self.counters[name] += 1
+
+    def _evidence(self, kind: str, **fields) -> None:
+        """Append one tuning-evidence record to the audit sink.
+
+        Only numbers/ids/reason codes are written (the ``AuditLog`` privacy guard refuses image-like
+        keys).  Evidence never changes the FSM; a missing/failing sink is ignored.
+        """
+        self._count(f"evidence:{kind}")
+        if self.audit is None:
+            return
+        try:
+            self.audit.log("GESTURE_EVIDENCE", kind=kind, config_revision=self.config_revision, **fields)
+        except Exception:                                    # evidence collection must never break gestures
+            self._count("evidence_log_error")
 
     def _ev(self, et: E, now: int, *, xyz=None, reason=None, cancel: CancelReason | None = None, continuous=False, key: str | None = None,
             state: GestureState | None = None, sample_ts=None) -> InteractionEvent | None:
@@ -265,6 +283,33 @@ class GestureAgent:
         self.stopped, self.inhibit = False, None
         return out
 
+    def reconfigure(self, cfg: GestureCfg) -> GestureCfg:
+        """Hot-swap validated thresholds at a call boundary without restarting the session.
+
+        The FSM is deterministic per call, so replacing ``cfg`` between ``update``/``tick`` calls
+        cannot change a transition that already happened.  Pinch state and the confidence history
+        are preserved; only the smoothing/confidence windows may be resized in place.
+        """
+        new = cfg.validate()
+        old = self.cfg
+        changed = {k: {"old": getattr(old, k), "new": getattr(new, k)}
+                   for k in new.as_dict() if getattr(old, k) != getattr(new, k)}
+        if new.confidence_history != old.confidence_history:
+            self._conf = collections.deque(list(self._conf)[-new.confidence_history:], maxlen=new.confidence_history)
+        self.cfg = new
+        self.pinch.reconfigure(new)
+        self.config_revision += 1
+        if self.audit is not None:
+            try:
+                self.audit.log("GESTURE_CONFIG_APPLIED", revision=self.config_revision, changed=changed)
+            except Exception:
+                self._count("config_log_error")
+        return new
+
+    def config_snapshot(self) -> dict:
+        """JSON-safe snapshot used by operational tooling and the runtime-control API."""
+        return {"session_id": self.session_id, "revision": self.config_revision, "config": self.cfg.as_dict()}
+
     # ------------------------------------------------------------------ validity
     def _usable(self, s: HandSample, now: int) -> tuple[bool, str | None]:
         c = self.cfg
@@ -302,10 +347,13 @@ class GestureAgent:
         obj = self._nearest(xyz, objects, c.reach_enter_m)
         if obj is None:
             return
+        distance_m = math.dist(xyz, obj.position_xyz_m)
         self._episode += 1
         self._hover_obj, self._armed, self._consumed = obj, False, False
         self._go(S.HOVER, "in_reach", now, out)
         self._push(out, self._ev(E.HOVER_ENTER, now, xyz=xyz, reason="in_reach", sample_ts=self._last_pose_ts))
+        self._evidence("HOVER_ENTER", object_id=obj.object_id, distance_m=distance_m,
+                       confidence=self._last_conf, reach_enter_m=c.reach_enter_m)
 
     def _hover(self, xyz, objects, ps, now, out) -> None:
         c = self.cfg
@@ -314,8 +362,9 @@ class GestureAgent:
         if live is None:
             return self._hover_exit("OBJECT_GONE", now, out)
         self._hover_obj = live
-        if math.dist(xyz, live.position_xyz_m) > c.reach_exit_m:
-            return self._hover_exit("OUT_OF_REACH", now, out)
+        distance_m = math.dist(xyz, live.position_xyz_m)
+        if distance_m > c.reach_exit_m:
+            return self._hover_exit("OUT_OF_REACH", now, out, distance_m=distance_m)
         if len(self._conf) and sum(self._conf) / len(self._conf) < c.exit_confidence:
             return self._hover_exit("LOW_CONFIDENCE", now, out)
         if ps.state == "OPEN":
@@ -323,19 +372,28 @@ class GestureAgent:
         if ps.just_confirmed:
             if not self._armed:
                 self._count("grab_rejected:NOT_ARMED")          # closed fist entered reach: never a grab
+                self._evidence("GRAB_REJECTED", reason="NOT_ARMED", smoothed_ratio=ps.smoothed,
+                               confirm_ms=ps.confirm_ms)
             elif not live.grabbable:
                 self._count("grab_rejected:OBJECT_NOT_GRABBABLE")
+                self._evidence("GRAB_REJECTED", reason="OBJECT_NOT_GRABBABLE", smoothed_ratio=ps.smoothed,
+                               confirm_ms=ps.confirm_ms)
             elif not self._consumed:
-                return self._begin_grab(xyz, now, out)
+                return self._begin_grab(xyz, now, out, ps)
 
-    def _hover_exit(self, reason: str, now: int, out: GestureOutput) -> None:
+    def _hover_exit(self, reason: str, now: int, out: GestureOutput, distance_m: float | None = None) -> None:
         self._go(S.IDLE, reason, now, out)
         self._push(out, self._ev(E.HOVER_EXIT, now, reason=reason))
+        self._evidence("HOVER_EXIT", reason=reason, distance_m=distance_m,
+                       reach_exit_m=self.cfg.reach_exit_m)
         self._hover_obj, self._armed = None, False
 
-    def _begin_grab(self, xyz, now, out) -> None:
+    def _begin_grab(self, xyz, now, out, ps=None) -> None:
         self._interaction_id = f"{self.session_id}:i{self._epoch}:{self._n + 1:06d}"
         self._confirmed, self._last_move_ms, self._last_pinch_ms = False, None, now
+        self._grab_started_at = now
+        self._grab_confirm_ms = float(getattr(ps, "confirm_ms", 0.0) or 0.0)
+        self._grab_ratio = getattr(ps, "smoothed", None)
         self._go(S.GRABBED, "pinch_confirmed", now, out)
         req = self._ev(E.GRAB_REQUEST, now, xyz=xyz, reason="pinch_confirmed", sample_ts=self._last_pose_ts)
         self._push(out, req)
@@ -348,11 +406,17 @@ class GestureAgent:
     def _confirm_grab(self, now: int, out: GestureOutput) -> None:
         self._confirmed = True
         self._push(out, self._ev(E.GRAB_CONFIRMED, now, xyz=self._last_pose, reason="confirmed", sample_ts=self._last_pose_ts))
+        self._evidence("GRAB_CONFIRM", object_id=None if self._hover_obj is None else self._hover_obj.object_id,
+                       measured_confirm_ms=self._grab_confirm_ms, smoothed_ratio=self._grab_ratio,
+                       confirm_ms_setting=self.cfg.confirm_ms, ack_required=self.cfg.require_adapter_ack)
 
     def _grabbed(self, xyz, ps, ts, now, out) -> None:
         if ps.just_released:
+            hold_ms = None if self._grab_started_at is None else now - self._grab_started_at
             self._go(S.RELEASED, "pinch_opened", now, out)
             self._push(out, self._ev(E.RELEASE, now, xyz=xyz, reason="pinch_opened", sample_ts=ts))
+            self._evidence("RELEASE", object_id=None if self._hover_obj is None else self._hover_obj.object_id,
+                           held_ms=hold_ms, smoothed_ratio=ps.smoothed)
             self._begin_released(now, out)
             return
         if not self._confirmed:
@@ -370,6 +434,7 @@ class GestureAgent:
     # ------------------------------------------------------------------ cancellation / safety
     def _cancel(self, reason: CancelReason, detail: str, now: int, out: GestureOutput) -> None:
         """Cancel whatever interaction is active, safely, with one transition."""
+        prior = self.state
         if self.state == S.GRABBED:
             self._go(S.RELEASED, reason.value.lower(), now, out)
             self._push(out, self._ev(E.GRAB_CANCELLED, now, cancel=reason, reason=detail))
@@ -379,6 +444,11 @@ class GestureAgent:
         self.pinch.reset()
         self._armed = False
         self._last_move_ms = None
+        if prior in (S.HOVER, S.GRABBED):
+            self._evidence("CANCEL", cancel_reason=reason.value, prior_state=prior.value,
+                           loss_gap_ms=None if self._last_valid_ms is None else now - self._last_valid_ms,
+                           held_ms=None if self._grab_started_at is None else now - self._grab_started_at,
+                           detail=detail)
 
     def _safe_stop(self, reason: CancelReason, detail: str, now: int, out: GestureOutput, inhibit: str | None) -> None:
         self.inhibit = inhibit
@@ -392,6 +462,7 @@ class GestureAgent:
         self._interaction_id, self._hover_obj, self._grab_req_id = None, None, None
         self._released_at, self._release_event_id = None, None
         self._confirmed, self._awaiting_ack_since = False, None
+        self._grab_started_at, self._grab_confirm_ms, self._grab_ratio = None, 0.0, None
         self._consumed = True                                    # the pinch that was just released must not re-grab by itself
 
     # ------------------------------------------------------------------ timers
@@ -420,6 +491,8 @@ class GestureAgent:
                 self._loss_n += 1
                 self._push(out, self._ev(E.TRACKING_LOST, now, reason=why or "NO_VALID_POSE", key=f"loss_{self._loss_n}"))
                 self._count("tracking_loss_incidents")
+                self._evidence("TRACKING_LOSS", state=self.state.value, loss_gap_ms=loss,
+                               report_after_ms=c.tracking_lost_report_ms)
             if self.state == S.GRABBED and loss > c.grab_loss_timeout_ms:
                 self._cancel(CancelReason.TRACKING_LOST_TIMEOUT, f"tracking lost for {loss} ms", now, out)
             elif self.state == S.HOVER and loss > c.hover_loss_timeout_ms:

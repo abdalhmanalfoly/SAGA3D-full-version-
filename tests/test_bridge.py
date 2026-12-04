@@ -185,14 +185,32 @@ def test_move_target_only_while_grabbed(world_cfg):
     eid = request_id(frames)
     drain_conn(world)
     send_ack(world, "GRAB_REQUEST", eid, accepted=True)
-    drain_conn(world)
+    frames = []
+    for _ in range(10):                                # drain until the ack-confirmed grab is emitted
+        got, _ = drain_conn(world)
+        frames += got
+        if any(f.get("event_type") == "GRAB_CONFIRMED" for f in frames):
+            break
+        time.sleep(0.01)
     # moving while GRABBED produces several MOVE_TARGET updates (rate-limited 30 Hz)
     for i in range(8):
         feed_valid(world, clock, s, pos=(0.0, 0.05, 0.5 + 0.01 * i), pinch=0.15)
         clock.advance(50)
         s += 1
     time.sleep(0.06)                                   # MOVE_TARGET drain yields to CONTROL/events; real-time gate
-    frames, _ = drain_conn(world)
+    for _ in range(20):                                # controls/events may share drain rounds with the move
+        got, _ = drain_conn(world)
+        frames += got
+        if any(f.get("event_type") == "MOVE_TARGET" for f in frames):
+            # drain a little more so the latest move is included
+            for _ in range(4):
+                got, _ = drain_conn(world)
+                frames += got
+                if not got:
+                    break
+                time.sleep(0.01)
+            break
+        time.sleep(0.02)
     moves = [f for f in frames_of(frames, "INTERACTION_EVENT") if f.get("event_type") == "MOVE_TARGET"]
     assert len(moves) >= 1
     tgt = moves[-1]["hand_target"]
@@ -340,3 +358,63 @@ def test_transform_change_resets_interaction(world_cfg):
         assert world.counters.get("world_transform_changed", 0) >= 1
     finally:
         pass
+
+
+# ------------------------------------------------------------------ event sequence numbers
+def test_discrete_events_carry_monotonic_per_connection_sequence(world_cfg):
+    """Regression: discrete events were built with sequence 0, so Godot's ``seq > _seq_event``
+    stale check rejected every HOVER/GRAB/RELEASE frame. Each event now gets the next value of the
+    per-connection event stream, i.e. starts at 1 and strictly increases."""
+    world, session, clock, events = make_bridge(world_cfg)
+    connect(world)
+    frames, _ = hover_then_grab(world, clock)
+    frames += drain_conn(world)[0]
+    evs = frames_of(frames, "INTERACTION_EVENT")
+    assert len(evs) >= 2                               # HOVER_ENTER + GRAB_REQUEST at minimum
+    seqs = [f["sequence_number"] for f in evs]
+    assert seqs[0] == 1 and all(isinstance(s, int) for s in seqs)
+    assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
+
+
+def test_event_sequence_is_independent_of_the_pose_stream(world_cfg):
+    """Pose traffic must not consume event sequence numbers (separate streams per direction)."""
+    world, session, clock, events = make_bridge(world_cfg)
+    connect(world)
+    for s in range(1, 12):                             # lots of poses first
+        feed_valid(world, clock, s, pinch=0.8)
+        clock.advance(50)
+    frames, _ = drain_conn(world)
+    hovers = [f for f in frames_of(frames, "INTERACTION_EVENT") if f["event_type"] == "HOVER_ENTER"]
+    assert hovers and hovers[0]["sequence_number"] == 1
+
+
+def test_move_target_continues_the_same_event_sequence(world_cfg):
+    """MOVE_TARGET (continuous) and discrete events share ONE monotonic sequence per connection."""
+    world, session, clock, events = make_bridge(world_cfg)
+    connect(world)
+    frames, s = hover_then_grab(world, clock)
+    eid = request_id(frames)
+    frames += drain_conn(world)[0]
+    last_discrete = max(f["sequence_number"] for f in frames_of(frames, "INTERACTION_EVENT"))
+    send_ack(world, "GRAB_REQUEST", eid, accepted=True)
+    ack_frames, _ = drain_conn(world)
+    confirm = [f for f in frames_of(ack_frames, "INTERACTION_EVENT") if f.get("event_type") == "GRAB_CONFIRMED"]
+    assert confirm
+    last_discrete = max([last_discrete] + [f["sequence_number"] for f in confirm])
+    for i in range(8):
+        feed_valid(world, clock, s, pos=(0.0, 0.05, 0.5 + 0.01 * i), pinch=0.15)
+        clock.advance(50)
+        s += 1
+    time.sleep(0.06)
+    frames = []
+    for _ in range(8):                                # controls/events may share drain rounds with the move
+        got, _ = drain_conn(world)
+        frames += got
+        if any(f.get("event_type") == "MOVE_TARGET" for f in frames):
+            break
+        time.sleep(0.01)
+    moves = [f for f in frames_of(frames, "INTERACTION_EVENT") if f.get("event_type") == "MOVE_TARGET"]
+    assert moves
+    move_seqs = [f["sequence_number"] for f in moves]
+    assert min(move_seqs) > last_discrete
+    assert move_seqs == sorted(move_seqs) and len(set(move_seqs)) == len(move_seqs)

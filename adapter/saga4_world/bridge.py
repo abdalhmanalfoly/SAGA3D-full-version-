@@ -26,6 +26,10 @@ from .transform import TransformError, WorldTransform
 Pose = tuple[float, float, float]
 
 
+class RuntimeConfigError(RuntimeError):
+    """A live runtime change was requested that the bridge refuses (e.g. a stopped session)."""
+
+
 @dataclass
 class PoseSlot:
     """One collapsed pose update (Godot space) waiting to be sent; newest wins."""
@@ -99,6 +103,11 @@ class WorldConnection:
         self.wake.set()
 
     def enqueue_event(self, msg: dict) -> None:
+        # Sequence numbers belong to THIS connection's event stream, not to the caller: the same
+        # event object is built once per session and may be retried. Assigning here keeps the
+        # stream strictly monotonic so Godot's ``seq > _seq_event`` stale check never drops a
+        # fresh discrete event (regression: every discrete event used to carry sequence 0).
+        msg["sequence_number"] = self._next("event")
         if len(self.events) >= self.events.maxlen:
             oldest = self.events.popleft()
             self.dropped_events += 1
@@ -131,9 +140,8 @@ class WorldConnection:
         pose_interval = 1.0 / max(self.bridge.cfg.max_pose_hz, 1e-3)
         if move_due:
             pos, self.move = self.move, None
-            self.event_seq += 1
             out.append({"protocol_version": self.bridge.cfg.world_protocol_version, "message_type": MT_INTERACTION_EVENT,
-                        "session_id": self.bridge.session_id, "sequence_number": self.event_seq,
+                        "session_id": self.bridge.session_id, "sequence_number": self._next("event"),
                         "timestamp_ms": int(self.bridge.clock.now_ms()),
                         "event_id": "MOVE_TARGET", "event_type": "MOVE_TARGET", "continuous": True, "hand_target": list(pos)})
             return out
@@ -179,6 +187,9 @@ class SessionWorld:
             from .p3 import p3
             self._p3 = p3()
         self.gesture_cfg = gesture_cfg or self._p3.gesture_cfg_with(cfg.gesture_overrides)
+        self._base_gesture_cfg = self.gesture_cfg           # startup values: the reset target for runtime tuning
+        self.gesture_config_revision = 0
+        self.gesture_config_source = "startup"
         self.gesture = self._p3.GestureAgent(
             self.session_id, self.gesture_cfg,
             audit=self._p3.AuditLog(clock, component="gesture", session_id=self.session_id, sink=events),
@@ -317,6 +328,66 @@ class SessionWorld:
                 ratios.append(ratio)
         self.count(f"world_pinch_views:{min(len(ratios), 4)}")
         return p3.combine_view_ratios(ratios)
+
+    # ================================================================== runtime gesture config (P3-D2)
+    def world_status(self) -> dict:
+        """Operator/debug view: derived world status + the current gesture tuning snapshot."""
+        return {"session_id": self.session_id, "status": self._status_body(),
+                "gesture_config": self.gesture_config_snapshot()}
+
+    def gesture_config_snapshot(self) -> dict:
+        """Current per-session tuning values + which fields may be changed live."""
+        return {
+            "session_id": self.session_id,
+            "revision": self.gesture_config_revision,
+            "source": self.gesture_config_source,
+            "config": self.gesture_cfg.as_dict(),
+            "tunable_fields": sorted(self._p3.TUNABLE_FIELDS),
+            "contract_fields": sorted(self._p3.CONTRACT_FIELDS),
+            "session_active": self._runtime_config_allowed(),
+        }
+
+    def _runtime_config_allowed(self) -> bool:
+        return not self.stopped and getattr(self.session, "state", "active") == "active"
+
+    def apply_gesture_config(self, overrides: dict, source: str = "runtime") -> dict:
+        """Validated hot-swap of the per-session gesture thresholds (P3-D2).
+
+        Contract fields (adapter ack/handshake) are refused by ``with_overrides``; hysteresis and
+        bounds are re-validated.  The swap happens between agent calls, so the FSM never observes a
+        half-applied configuration.  Returns the new snapshot.
+        """
+        if not isinstance(overrides, dict):
+            raise self._p3.GestureConfigError("overrides must be an object of field -> value")
+        if not overrides:
+            return self.gesture_config_snapshot()
+        if not self._runtime_config_allowed():
+            raise RuntimeConfigError("session is stopped; gesture thresholds cannot be changed")
+        new_cfg = self.gesture_cfg.with_overrides(overrides)
+        if new_cfg == self.gesture_cfg:
+            return self.gesture_config_snapshot()
+        self.gesture.reconfigure(new_cfg)
+        self.gesture_cfg = new_cfg
+        self.gesture_config_revision = self.gesture.config_revision
+        self.gesture_config_source = source
+        self._log("world_gesture_config_applied", session_id=self.session_id, revision=self.gesture_config_revision,
+                  source=source, changed=sorted(overrides))
+        self._update_status()
+        return self.gesture_config_snapshot()
+
+    def reset_gesture_config(self) -> dict:
+        """Restore the startup values captured when this session's bridge was created."""
+        if not self._runtime_config_allowed():
+            raise RuntimeConfigError("session is stopped; gesture thresholds cannot be changed")
+        if self.gesture_cfg == self._base_gesture_cfg:
+            return self.gesture_config_snapshot()
+        self.gesture.reconfigure(self._base_gesture_cfg)
+        self.gesture_cfg = self._base_gesture_cfg
+        self.gesture_config_revision = self.gesture.config_revision
+        self.gesture_config_source = "startup"
+        self._log("world_gesture_config_reset", session_id=self.session_id, revision=self.gesture_config_revision)
+        self._update_status()
+        return self.gesture_config_snapshot()
 
     # ================================================================== gesture "refreshed"/out
     def _emit_gesture_out(self, out, now: float) -> None:
@@ -566,6 +637,7 @@ class SessionWorld:
             "last_fusion_quality": self._last_fusion_quality,
             "last_pose_valid": self._last_pose_slot is not None and self._last_pose_slot.position is not None,
             "gesture_state": self.gesture.state.value,
+            "gesture_config_revision": self.gesture_config_revision,
             "transform_fingerprint": self.transform_fingerprint,
         }
         if callable(self.extra_status):

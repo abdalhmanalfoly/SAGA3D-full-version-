@@ -1,4 +1,4 @@
-# Phase 3 handoff: coordination + gesture
+﻿# Phase 3 handoff: coordination + gesture
 
 ## 1. What changed in the repository
 ```
@@ -21,26 +21,25 @@ docs/coordination.md  docs/gesture.md  docs/phase3_handoff.md                   
 ```
 Phase 1/2 message schemas, field names and units are untouched. Contract conflicts and their resolutions: `docs/coordination.md` section 1.
 
-## 2. Exact commands and ACTUAL results
-**Important: this was built in a sandbox with no network, and `pydantic`, `fastapi` and `pytest` could not be installed.** Consequences:
-* The Phase 3 core was deliberately written without those dependencies and **was executed here**, using a small throw-away `pytest` stand-in (`raises`, `approx`, `parametrize`, `importorskip` only; it is not part of the repo).
-* The existing Phase 1/2 test suite **could not be run here**, so "Phase 1 and 2 tests continue to pass" is **not verified by me**. The only edits to Phase 1/2 code are two additive, default-off hooks (see 1); I read the surrounding code to check they are inert when unused, but you must run the suite.
-* `test_fusion_sensor_filter.py`, `test_coord_engine_integration.py` and `host_adapter.py` need the real engine and were **written but not executed**.
+## 2. Exact commands and ACTUAL results (updated 2026-12-04 continuation)
 
-Run on a real environment (Python 3.12, `pip install -r requirements-dev.txt`):
-```
-python -m pytest host/tests -q                                   # everything incl. Phase 1/2 + the two engine-dependent files
-python -m pytest host/tests/test_coord_*.py host/tests/test_gesture_*.py -q      # Phase 3 only
-python scripts/demo_coordination.py                              # all scenarios narrated (or: <scenario name>, --gesture)
-```
-Result of the Phase 3 tests that were executed here (stand-in runner, `python /tmp/shim/run_tests.py`):
-```
-test_coord_scoring      40 passed        test_coord_protocol    16 passed       test_gesture_pinch    19 passed
-test_coord_selection    14 passed        test_coord_adaptation  16 passed       test_gesture_machine  29 passed
-TOTAL 134 passed, 0 failed  (parametrized cases counted individually);  test_coord_engine_integration: skipped (needs pydantic)
-```
-Mapping to the 12 acceptance criteria: (1) scoring tests · (2) `test_offer_*`, protocol rejection tests · (3)(4) selection tests, scenario 1/1b · (5) scenarios 2, 4, disconnect/silence/calibration tests · (6) scenarios 5a/5b ·
-(7) lease/duplicate/delayed tests · (8)(9)(10)(11) gesture tests · (12) **not verified here**.
+Run from repo root (Windows):
+`powershell
+.\.venv\Scripts\python.exe -m pytest --timeout=120 -q
+cd sensor-client; node --test tests/*.test.mjs
+.\.venv\Scripts\python.exe scripts\phase3_readiness.py --json
+.\.venv\Scripts\python.exe scripts\demo_coordination.py
+`
+
+Actual rerun results (2026-12-04):
+- Pytest: **468 passed, 8 skipped, 0 failed** (476 collected)
+- Node: **28 passed, 0 failed**
+- Readiness: software_ready: true
+- Demo coordination/gesture: PASS (asserted)
+
+Notes:
+- 8 skipped tests are offline-dataset tests (	est_dataset_offline.py, 	est_physical_calibration_workflow.py) when datasets/assets are not present.
+- A flaky timing-sensitive bridge move test was stabilized by draining until confirmed/move frames are observed (no behavior change to production code).
 
 ## 3. Example negotiation logs (real output of `scripts/demo_coordination.py`)
 ### Scenario 1: highest individual bid cannot be paired with a near-colocated camera
@@ -78,7 +77,7 @@ SCENARIO 1b_only_poor_geometry
 +   10 ms  DEGRADED   NO_SET_INSUFFICIENT_GEOMETRY no feasible set; first-failure counts: INSUFFICIENT_VIEW_ANGLEx1
 final state=DEGRADED lease=None counters={'offers_accepted': 2, 'task_rejected': 1, 'degraded_entered': 1}
 ```
-### Scenario 5a: excessive reprojection error → new set
+### Scenario 5a: excessive reprojection error â†’ new set
 ```
 ====================================================================================================
 SCENARIO 5a_fusion_failure_recoverable
@@ -135,7 +134,7 @@ SCENARIO 5a_fusion_failure_recoverable
 +  840 ms  FUSION     ACCEPTED (TRACKING_MULTI_VIEW) rms=0.00px reason=None consecutive_poor=0
 final state=ACTIVE_LEASE lease=('cam_a', 'cam_d') counters={'offers_accepted': 12, 'awards': 3, 'fusion_verdict:ACCEPTED': 56, 'fusion_verdict:POOR_QUALITY': 6}
 ```
-### Scenario 5b: nothing is consistent → bounded retries, DEGRADED, never a trusted result
+### Scenario 5b: nothing is consistent â†’ bounded retries, DEGRADED, never a trusted result
 ```
 ====================================================================================================
 SCENARIO 5b_fusion_failure_unrecoverable
@@ -197,3 +196,4 @@ Transition table: `docs/gesture.md`.
 * **Lifecycle:** `GestureAgent.on_session_stop`, `on_calibration_invalid/restored`, `reset`; `Coordinator.stop/release/on_calibration_invalid`; call `tick()` regularly (~20 Hz).
 * **Consumer rules:** on `TRACKING_LOST` freeze the object; never extrapolate; on `GRAB_CANCELLED`/`RELEASE` let the object fall or behave normally in place; positions exist only when `hand_target_xyz_m` is non-null.
 * **Coordination:** `Coordinator(session_id, cfg, clock, fusion_gate=FusionService.set_sensor_filter)`; subscribe to its outbox for `TASK_AWARD / LEASE_EXPIRED / DEGRADED_STATUS` (a UI can show "tracking not trusted" from `DEGRADED_STATUS.tracking_trusted`).
+

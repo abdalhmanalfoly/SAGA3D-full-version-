@@ -34,7 +34,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="SAGA 3D Phase 4 world host")
     parser.add_argument("--host", default=None, help="bind address (default: config/world.yaml endpoint.host)")
     parser.add_argument("--port", type=int, default=None, help="bind port (default: config/world.yaml endpoint.port)")
-    parser.add_argument("--session", default="", help="auto-create this session id at startup")
+    parser.add_argument("--session", default="", help="create this session id at startup (^[A-Za-z0-9_-]{4,64}$), e.g. demo1")
     parser.add_argument("--skip-generate-session", action="store_true",
                         help="do NOT auto-create any session; sessions are made via POST /api/sessions")
     args = parser.parse_args()
@@ -53,7 +53,7 @@ def main() -> int:
     app = create_phase4_app()
 
     if args.session:
-        session = app.state.manager.create_session()
+        session = app.state.manager.create_session(args.session)
         print(f"[saga4] created session {session.session_id}")
 
     import uvicorn                                       # noqa: E402 (after env defaults are applied inside create_phase4_app)

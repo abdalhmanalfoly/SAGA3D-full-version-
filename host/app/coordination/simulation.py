@@ -309,7 +309,9 @@ def scenario_occlusion() -> SimHarness:
     h = _tune(SimHarness(_cfg(), ("cam_a", "cam_b", "cam_c", "cam_d")))
     h.coord.request_observation()
     h.run(600)
-    h.world.sensors[h.lease_sensors()[0]].visible = False       # occlude a member of the current set
+    victim = h.lease_sensors()[0]
+    h.victim = victim
+    h.world.sensors[victim].visible = False       # occlude a member of the current set
     h.run(1200)
     return h
 

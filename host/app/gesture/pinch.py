@@ -46,6 +46,7 @@ class PinchStatus:
     just_confirmed: bool = False
     just_released: bool = False
     candidate_ms: float = 0.0
+    confirm_ms: float = 0.0       # measured evidence window when ``just_confirmed`` is True (statistics only)
 
 
 class PinchDetector:
@@ -64,6 +65,19 @@ class PinchDetector:
         self._open_since: float | None = None
         self._last_valid_ts: float | None = None
 
+    def reconfigure(self, cfg: GestureCfg) -> None:
+        """Adopt validated runtime thresholds WITHOUT throwing away the current pinch state.
+
+        Used by ``GestureAgent`` when a per-session tuning override is applied between frames.
+        The smoothing window is resized in place; a changed window never invents or replays values.
+        """
+        cfg.validate()
+        old_max = self.cfg.smoothing_window
+        self.cfg = cfg
+        if cfg.smoothing_window != old_max:
+            values = list(self._win)[-cfg.smoothing_window:]
+            self._win = collections.deque(values, maxlen=cfg.smoothing_window)
+
     def update(self, ratio: float | None, ts_ms: float) -> PinchStatus:
         c = self.cfg
         if ratio is None or not math.isfinite(ratio) or ratio < 0:
@@ -75,12 +89,14 @@ class PinchDetector:
         self._win.append(ratio)
         sm = statistics.median(self._win)
         confirmed = released = False
+        confirmed_ms = 0.0
         if self.state in ("OPEN", "CANDIDATE"):
             if sm <= c.pinch_enter_ratio:
                 if self.state == "OPEN":
                     self.state, self._cand_since, self._cand_n = "CANDIDATE", ts_ms, 0
                 self._cand_n += 1
                 if ts_ms - self._cand_since >= c.confirm_ms and self._cand_n >= c.min_pinch_samples:
+                    confirmed_ms = ts_ms - self._cand_since
                     self.state, confirmed, self._open_since = "PINCHED", True, None
             elif self.state == "CANDIDATE":
                 self.state, self._cand_since, self._cand_n = "OPEN", None, 0
@@ -93,7 +109,7 @@ class PinchDetector:
                     self._win.append(ratio)
             else:
                 self._open_since = None
-        return PinchStatus(self.state, sm, confirmed, released, self._cand_ms(ts_ms))
+        return PinchStatus(self.state, sm, confirmed, released, self._cand_ms(ts_ms), confirmed_ms)
 
     @property
     def smoothed(self) -> float | None:

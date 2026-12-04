@@ -28,6 +28,18 @@ def test_session_ids_are_unique(client):
     assert len(ids) == 5
 
 
+def test_create_session_with_explicit_id_is_validated(client):
+    """run_host.py --session demo1 depends on this: URLs can be prepared before startup."""
+    manager = client.app.state.manager
+    s = manager.create_session("demo1")
+    assert s.session_id == "demo1" and client.get("/api/sessions/demo1").status_code == 200
+    with pytest.raises(ValueError):
+        manager.create_session("demo1")                         # duplicate
+    for bad in ("a", "has space", "bad/slash", "x" * 65, "sess_demo!"):
+        with pytest.raises(ValueError):
+            manager.create_session(bad)
+
+
 def test_unknown_or_malformed_session_ids_404(client):
     assert client.get("/api/sessions/sess_nope0000").status_code == 404
     assert client.get("/api/sessions/..%2Fetc").status_code == 404

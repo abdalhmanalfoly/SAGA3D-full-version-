@@ -71,9 +71,47 @@ async function post(path, body) {
   if (!r.ok) $("cal-summary").textContent = `${path} failed: ${r.status} ${(await r.text()).slice(0, 160)}`;
   pollSpatial();
 }
+
+async function pollWorld() {
+  if (!sessionId) return;
+  const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/world-status`);
+  const st = $("gest-state");
+  if (!r.ok) {
+    st.textContent = r.status === 404 ? "unknown session" : `world adapter unavailable (${r.status})`;
+    st.dataset.state = "stopped";
+    return;
+  }
+  const w = await r.json();
+  const s = w.status || {};
+  st.textContent = `${s.gesture_state ?? "—"}${s.world_connected ? " · Godot connected" : " · no Godot client"}`;
+  st.dataset.state = s.gesture_state === "GRABBED" ? "detecting" : s.gesture_state === "HOVER" ? "detecting" : "stopped";
+  $("gest-detail").textContent = `world state ${s.state ?? "—"} · ${s.detail ?? "—"}`;
+  $("g-world").textContent = s.world_connected ? "yes" : "no";
+  $("g-fusion").textContent = s.last_fusion_status ?? "—";
+  const cfg = w.gesture_config || {};
+  $("g-rev").textContent = `${cfg.revision ?? "—"} (${cfg.source ?? "—"})`;
+  const setIfIdle = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v ?? ""; };
+  setIfIdle("g-confirm", cfg.config?.confirm_ms);
+  setIfIdle("g-reach", cfg.config?.reach_enter_m);
+}
+
+async function postWorld(path, body) {
+  const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/gesture-config${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const text = await r.text();
+  $("g-msg").textContent = r.ok ? "applied" : `rejected (${r.status}): ${text.slice(0, 200)}`;
+  pollWorld();
+}
 $("bind-btn").addEventListener("click", () => post("bindings", { sensor_id: $("bind-sensor").value.trim(), camera_id: $("bind-camera").value.trim() || null }));
 $("invalidate-btn").addEventListener("click", () => { if (confirm("Mark this camera's calibration INVALID? Fusion will refuse it until you recalibrate.")) post("invalidate", { camera_id: $("bind-camera").value.trim() || null, sensor_id: $("bind-sensor").value.trim() || null, reason: "operator: camera moved or replaced" }); });
 $("reload-btn").addEventListener("click", () => post("reload"));
+$("g-apply").addEventListener("click", () => {
+  const overrides = {};
+  if ($("g-confirm").value.trim()) overrides.confirm_ms = Number($("g-confirm").value.trim());
+  if ($("g-reach").value.trim()) overrides.reach_enter_m = Number($("g-reach").value.trim());
+  postWorld("", { overrides });
+});
+$("g-reset").addEventListener("click", () => postWorld("/reset"));
 
 function show(id) {
   sessionId = id; $("session-input").value = id;
@@ -86,5 +124,5 @@ $("create-btn").addEventListener("click", async () => {
 });
 $("session-input").addEventListener("change", (e) => show(e.target.value.trim()));
 $("stop-btn").addEventListener("click", async () => { await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, { method: "POST" }); poll(); });
-show(sessionId); poll(); pollSpatial();
-if (timer === null) timer = setInterval(() => { poll(); pollSpatial(); }, 1000);
+show(sessionId); poll(); pollSpatial(); pollWorld();
+if (timer === null) timer = setInterval(() => { poll(); pollSpatial(); pollWorld(); }, 1000);
