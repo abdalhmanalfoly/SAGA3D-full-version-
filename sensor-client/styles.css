@@ -53,7 +53,6 @@ pre { font-size: .75rem; max-height: 18em; overflow: auto; white-space: pre-wrap
 .workflow h3 { margin: 0 0 8px; font-size: .95rem; }
 .workflow .buttons { margin: 6px 0; }
 .workflow select, .workflow input[type="number"], .workflow input[type="text"] { width: 100%; }
-#physical-workflow[hidden] { display: none !important; }
 .state[data-state="DETECTING"], .state[data-state="VALIDATING"] { border-color: var(--warn); }
 .state[data-state="NEEDS_INTRINSICS"], .state[data-state="NEEDS_STEREO_CALIBRATION"] { border-color: var(--warn); }
 .state[data-state="READY"] { border-color: var(--ok); }

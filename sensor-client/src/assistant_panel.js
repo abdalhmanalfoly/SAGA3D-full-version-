@@ -112,12 +112,8 @@ function renderReasons(payload, doc) {
   if (!host) return;
   clearChildren(host);
   const reasons = [...(payload.assessment?.reasons || [])];
-  if (payload.calibration_source === "research_dataset") {
-    reasons.unshift("Research dataset replay: real public images, not physical device calibration/readiness.");
-  }
   const note = payload.calibration_validity?.movement_note;
   if (note) reasons.push(note);
-  if (payload.note && payload.calibration_source === "research_dataset") reasons.push(payload.note);
   for (const e of payload.recent_errors || []) {
     reasons.push(`Rejected ${e.error_code ?? "message"}${e.sensor_id ? ` from ${e.sensor_id}` : ""}: ${e.message ?? ""}`);
   }
@@ -139,8 +135,7 @@ export function renderAssistant(payload, { localSensorId = null, doc = document 
   const banner = $("assistant-state", doc);
   if (banner) {
     banner.dataset.state = state;
-    const source = payload?.calibration_source === "research_dataset" ? " — RESEARCH DATASET (not physical device readiness)" : "";
-    banner.textContent = `${ASSISTANT_STATE_TEXT[state]}${source}`;
+    banner.textContent = ASSISTANT_STATE_TEXT[state];
   }
   if (state === "unavailable" && !payload) return;
 
@@ -167,7 +162,7 @@ export function renderAssistant(payload, { localSensorId = null, doc = document 
   setText("a-baseline", geom ? `${d(geom.baseline_m, 3)} m` : "—", doc);
   setText("a-rotation", geom ? `${d(geom.relative_rotation_deg, 2)}°` : "—", doc);
   setText("a-rig", geom ? `${geom.rig_calibration_id ?? "—"} / ${geom.world_frame_id ?? "—"}` : "—", doc);
-  setText("a-geometry-source", geom?.source ?? "unavailable (operator calibration required)", doc);
+  setText("a-geometry-source", geom?.source ?? "unavailable (canonical calibration required)", doc);
 
   setText("a-volume", vol.validity ? `${vol.validity} — common ${pct(vol.common_visible_fraction)}` : "NO DATA", doc);
   setText("a-volume-detail", vol.sample_count
@@ -214,17 +209,12 @@ export function renderAssistantUnavailable(message, { doc = document } = {}) {
   clearChildren($("assistant-reasons", doc));
 }
 
-export function defaultPairToken() {
-  return `pair_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-}
-
 export class AssistantPoller {
-  constructor({ getSessionId, getLocalSensorId, getSource, getDatasetPair, onPayload, onLog, onError,
+  constructor({ getSessionId, getLocalSensorId, onPayload, onLog, onError,
     // Native fetch requires a Window/Worker receiver. Binding here prevents `this.fetchImpl(...)` from
     // invoking it with the poller instance as `this` (Chrome: TypeError: Illegal invocation).
     intervalMs = 1000, fetchImpl = globalThis.fetch.bind(globalThis), doc = document } = {}) {
     this.getSessionId = getSessionId; this.getLocalSensorId = getLocalSensorId;
-    this.getSource = getSource; this.getDatasetPair = getDatasetPair;
     this.onPayload = onPayload; this.onLog = onLog; this.onError = onError;
     this.intervalMs = intervalMs; this.fetchImpl = fetchImpl; this.doc = doc;
     this.timer = null; this.inFlight = false; this.generation = 0; this.lastPayload = null;
@@ -247,9 +237,8 @@ export class AssistantPoller {
   }
 
   async _tick() {
-    const source = this.getSource?.() ?? "physical";
     const sessionId = this.getSessionId?.();
-    if (source !== "research_dataset" && !sessionId) {
+    if (!sessionId) {
       renderAssistantUnavailable("Enter a session and start the sensor to load the stereo assistant.", { doc: this.doc });
       return;
     }
@@ -257,24 +246,16 @@ export class AssistantPoller {
     const gen = ++this.generation;
     this.inFlight = true;
     try {
-      let url;
-      if (source === "research_dataset") {
-        const pair = this.getDatasetPair?.();
-        const q = pair ? `?pair=${encodeURIComponent(pair)}` : "";
-        url = `/api/dataset/stereo-assistant${q}`;
-      } else {
-        url = `/api/sessions/${encodeURIComponent(sessionId)}/stereo-assistant`;
-      }
+      const url = `/api/sessions/${encodeURIComponent(sessionId)}/stereo-assistant`;
       const res = await this.fetchImpl(url, {
         headers: { accept: "application/json" }, cache: "no-store",
       });
       if (gen !== this.generation) return;
       if (!res.ok) {
         const text = await res.text().catch(() => "");
-        const unavailable = source === "research_dataset"
-          ? `dataset assistant unavailable: ${text.slice(0, 160)}`
-          : (res.status === 404 ? "stereo assistant unavailable for this session" : `assistant HTTP ${res.status}: ${text.slice(0, 160)}`);
-        throw new Error(unavailable);
+        throw new Error(res.status === 404
+          ? "stereo assistant unavailable for this session"
+          : `assistant HTTP ${res.status}: ${text.slice(0, 160)}`);
       }
       let payload;
       try {
@@ -312,13 +293,6 @@ export class AssistantPoller {
     this.onLog?.(`${label}: ${payload.status ?? "done"}`);
     await this._tick();
     return payload;
-  }
-
-  markCapture({ pairToken, sensorId, filename, imageWidth, imageHeight, capturedAtMs }) {
-    return this._action("/calibration/capture-mark", {
-      pair_token: pairToken, sensor_id: sensorId, filename,
-      image_width: imageWidth, image_height: imageHeight, captured_at_ms: capturedAtMs,
-    }, "capture mark");
   }
 
   reloadCalibration() { return this._action("/calibration/reload", {}, "calibration reload"); }

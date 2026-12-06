@@ -452,6 +452,14 @@ class SessionWorld:
         if self.conn is not None and not self.conn.closed:
             self.count("world_reject_second_client")
             return None
+        # A new connection starts a new interaction epoch. If the previous socket vanished mid-grab
+        # (socket close is not a session stop), the gesture agent would otherwise stay GRABBED and
+        # stream MOVE_TARGET to a client that never confirmed a grab. Drop that stale interaction
+        # before the new client's WORLD_READY; a fresh hover/grab can then start normally.
+        if self.gesture.state.value != "IDLE":
+            stale = self.gesture.reset(self.clock.now_ms(), "world_client_reconnected")
+            if stale.events or stale.moves:
+                self.count("world_stale_interaction_reset")
         client_id = (getattr(hello, "fields", {}) or {}).get("client_id", "godot")
         conn = WorldConnection(self, client_id, hello.sequence_number, opened_at)
         for o in (getattr(hello, "fields", {}) or {}).get("objects", []):
@@ -460,6 +468,8 @@ class SessionWorld:
         self.count("world_client_connected")
         conn.enqueue_control("WORLD_READY", {
             "host_version": self.cfg.host_version_label,
+            "world_protocol_version": self.cfg.world_protocol_version,
+            "transform_fingerprint": self.transform_fingerprint,
             "world_frame_id": self._world_frame_id(),
             "transform": {"source_frame": self.transform.source_frame, "target_frame": self.transform.target_frame,
                           "scale": self.transform.scale, "fingerprint": self.transform_fingerprint,
@@ -548,6 +558,9 @@ class SessionWorld:
             conn.closed = True
         for oid in list(self.objects):
             self.count("world_object_orphaned")
+        # The scene is declared by every WORLD_HELLO. Keeping these across a reconnect would let a
+        # later hello silently inherit objects it never declared, so discard them here.
+        self.objects.clear()
         self.count("world_client_disconnected")
         self._log("world_client_disconnected", session_id=self.session_id, reason=reason)
         self._update_status()

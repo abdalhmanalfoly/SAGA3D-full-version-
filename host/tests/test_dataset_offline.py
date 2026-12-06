@@ -1,7 +1,8 @@
-"""Research-dataset calibration profile: provenance, artifact isolation, mode switching, and no physical readiness.
+"""Canonical research-dataset calibration: provenance, artifact isolation, and offline diagnostic replay.
 
 These tests use the REAL public OpenCV dataset already present in data/offline_calibration/ when available.
-They never write into calibration/default_rig and never mark physical_device_ready true.
+The research dataset rig IS the canonical calibration now; it is never written into a physical rig, and the
+offline replay is a provenance/diagnostic view rather than a second live source.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from host.app.config import RESEARCH_DATASET_RIG_ID, load_settings
+from host.app.config import CANONICAL_RIG_ID, RESEARCH_DATASET_RIG_ID, load_settings
 from host.app.main import create_app
 from host.app.spatial import offline_calibration as O
 from host.app.spatial.calibration_schema import CalibrationArtifact
@@ -98,8 +99,6 @@ def test_dataset_assistant_replays_real_observations_and_never_reports_physical_
     settings.fusion.spatial.research_dataset_dir = str(DATASET_ROOT)
     settings.fusion.spatial.calibration_dir = str(cal_root)
     payload = run_dataset_assistant(DATASET_ROOT, cal_root, pair_name="14", settings=settings)
-    assert payload["calibration_source"] == "research_dataset"
-    assert payload["physical_device_ready"] is False
     assert payload["dataset"]["id"] == O.DATASET_ID
     assert payload["pair"] == "14"
     assert payload["calibration_validity"]["state"] in {"STEREO_CALIBRATION_VALID", "READY"}
@@ -131,63 +130,42 @@ def test_dataset_assistant_replays_real_observations_and_never_reports_physical_
 
 
 @pytest.mark.skipif(not _dataset_ready(), reason="real offline dataset not present")
-def test_session_source_switch_is_isolated_and_dataset_never_becomes_physical_ready(tmp_path, monkeypatch):
+def test_session_uses_canonical_dataset_calibration_without_a_source_switch(tmp_path, monkeypatch):
     cal_root = _install(tmp_path)
-    # Physical/default rig intentionally absent.
     monkeypatch.setenv("SAGA_LOG_DIR", str(tmp_path / "logs"))
     monkeypatch.setenv("SAGA_CALIBRATION_DIR", str(cal_root))
     monkeypatch.setenv("SAGA_RESEARCH_DATASET_DIR", str(DATASET_ROOT))
-    monkeypatch.setenv("SAGA_CALIBRATION_SOURCE", "physical")
     settings = load_settings()
+    settings.fusion.spatial.rig_id = RESEARCH_DATASET_RIG_ID
     settings.sweeper_enabled = False
     app = create_app(settings, console_log=False)
     with TestClient(app) as c:
         sid = c.post("/api/sessions").json()["session_id"]
-        # Default physical source reports physical rig, not dataset rig.
-        src = c.get(f"/api/sessions/{sid}/calibration/source").json()
-        assert src["source"] == "physical"
-        assert src["rig_id"] == settings.fusion.spatial.rig_id
-        assert src["physical_calibration_used"] is True
-
-        # Switch to research dataset.
-        switched = c.post(f"/api/sessions/{sid}/calibration/source", json={"source": "research_dataset"})
-        assert switched.status_code == 200
-        body = switched.json()
-        assert body["source"] == "research_dataset"
-        assert body["rig_id"] == RESEARCH_DATASET_RIG_ID
-        assert body["physical_calibration_used"] is False
-        assert body["physical_device_ready"] is False
-
-        # Assistant payload is dataset replay and explicitly not physical-ready.
-        assistant = c.get(f"/api/sessions/{sid}/stereo-assistant?pair=14")
-        assert assistant.status_code == 200
-        payload = assistant.json()
-        assert payload["calibration_source"] == "research_dataset"
-        assert payload["physical_device_ready"] is False
-        assert payload["assessment"]["green_light"]["ready"] is False
-        assert payload["calibration_source_status"]["source"] == "research_dataset"
-
-        # Switching back to physical restores physical source and does not keep dataset readiness.
-        back = c.post(f"/api/sessions/{sid}/calibration/source", json={"source": "physical"}).json()
-        assert back["source"] == "physical"
-        assert back["rig_id"] == settings.fusion.spatial.rig_id
-        assert back["physical_calibration_used"] is True
+        # No physical rig exists and none is requested: the canonical calibration is already loaded.
+        assert not (cal_root / "default_rig").exists()
+        cal = c.get(f"/api/sessions/{sid}/calibration").json()
+        assert cal["rig_id"] == RESEARCH_DATASET_RIG_ID
+        assert cal["report"]["can_triangulate"] is True
+        assert set(cal["cameras_on_disk"]) == set(O.RESEARCH_CAMERA_IDS)
+        # The retired source toggle does not exist any more.
+        assert c.get(f"/api/sessions/{sid}/calibration/source").status_code == 404
+        assert c.post(f"/api/sessions/{sid}/calibration/source", json={"source": "physical"}).status_code == 404
 
 
 @pytest.mark.skipif(not _dataset_ready(), reason="real offline dataset not present")
-def test_dataset_routes_and_binding_guards(tmp_path, monkeypatch):
+def test_diagnostic_routes_are_provenance_only_and_binding_is_canonical(tmp_path, monkeypatch):
     cal_root = _install(tmp_path)
     monkeypatch.setenv("SAGA_LOG_DIR", str(tmp_path / "logs"))
     monkeypatch.setenv("SAGA_CALIBRATION_DIR", str(cal_root))
     monkeypatch.setenv("SAGA_RESEARCH_DATASET_DIR", str(DATASET_ROOT))
     settings = load_settings()
+    settings.fusion.spatial.rig_id = RESEARCH_DATASET_RIG_ID
     settings.sweeper_enabled = False
     app = create_app(settings, console_log=False)
     with TestClient(app) as c:
-        sources = c.get("/api/calibration/sources").json()
-        assert "physical" in sources["available_sources"]
-        assert "research_dataset" in sources["available_sources"]
-        assert sources["sources"]["research_dataset"]["physical_device_readiness_possible"] is False
+        one = c.get("/api/calibration").json()
+        assert one["source"] == "canonical"
+        assert one["rig_id"] == RESEARCH_DATASET_RIG_ID
 
         ds = c.get("/api/dataset/calibration")
         assert ds.status_code == 200
@@ -195,34 +173,25 @@ def test_dataset_routes_and_binding_guards(tmp_path, monkeypatch):
         assert ds_body["source_kind"] == "research_dataset"
         assert ds_body["synthetic"] is False
         assert ds_body["rig_id"] == RESEARCH_DATASET_RIG_ID
-        assert ds_body["physical_device_ready"] is False
+        assert "physical_device_ready" not in ds_body
 
         replay = c.get("/api/dataset/stereo-assistant?pair=14")
         assert replay.status_code == 200
-        assert replay.json()["physical_device_ready"] is False
+        assert "physical_device_ready" not in replay.json()
+        assert "calibration_source" not in replay.json()
 
         sid = c.post("/api/sessions").json()["session_id"]
-        # Register a physical sensor, then refuse dataset camera binding.
         with c.websocket_connect("/ws/sensor") as ws:
             register(ws, sid, client_id="client_aaaaaaaa", requested="sensor_01")
-            bad = c.post(f"/api/sessions/{sid}/calibration/bindings",
-                         json={"sensor_id": "sensor_01", "camera_id": "dataset_left"})
-            assert bad.status_code == 422
-            assert "research dataset camera ids" in bad.json()["detail"].lower()
-
-        # In dataset source, binding physical sensor ids to dataset cameras is also refused.
-        c.post(f"/api/sessions/{sid}/calibration/source", json={"source": "research_dataset"})
-        with c.websocket_connect("/ws/sensor") as ws:
-            register(ws, sid, client_id="client_bbbbbbbb", requested="sensor_02")
-            bad2 = c.post(f"/api/sessions/{sid}/calibration/bindings",
-                          json={"sensor_id": "sensor_02", "camera_id": "dataset_left"})
-            assert bad2.status_code == 422
-            assert "dataset camera ids" in bad2.json()["detail"].lower()
+            # Binding a live sensor to a canonical camera is now the supported path, not an error.
+            bound = c.post(f"/api/sessions/{sid}/calibration/bindings",
+                           json={"sensor_id": "sensor_01", "camera_id": "dataset_left"})
+            assert bound.status_code == 200
+            assert bound.json()["sensors"]["sensor_01"]["camera_id"] == "dataset_left"
 
 
-def test_physical_rig_config_rejects_research_dataset_rig(tmp_path, monkeypatch):
-    monkeypatch.setenv("SAGA_LOG_DIR", str(tmp_path / "logs"))
-    monkeypatch.setenv("SAGA_CALIBRATION_SOURCE", "physical")
-    monkeypatch.setenv("SAGA_RIG_ID", RESEARCH_DATASET_RIG_ID)
-    with pytest.raises(Exception):
-        load_settings()
+def test_canonical_rig_identity_is_the_single_source():
+    assert RESEARCH_DATASET_RIG_ID == CANONICAL_RIG_ID == "research_dataset_rig"
+    s = load_settings()
+    assert s.fusion.spatial.rig_id == CANONICAL_RIG_ID
+    assert not hasattr(s.fusion.spatial, "calibration_source")

@@ -5,7 +5,8 @@
 * Python 3.12 (the venv used during development was 3.12; host requirements apply).
 * Node.js (any recent version; used ONLY to run the browser-logic unit tests — the sensor
   client itself has no build step and no npm dependencies).
-* Godot 4.3 (opened the project under `godot/` at least once with the standard editor).
+* Godot 4.3 — the **standard** build, NOT the .NET/Mono build (`Godot_v4.3-stable_*`, not
+  `Godot_v4.3-stable_mono_*`). Open the project under `godot/` at least once with that editor.
 * A second machine is fine (the host binds `127.0.0.1` by default; relax
   `config/world.yaml endpoint.host` deliberately if you really want LAN).
 * The whole implementation (sensor client, host, adapter) lives in THIS repository.
@@ -65,19 +66,51 @@ cd godot
 command line arg `--session=demo1`).
 
 The scene connects to `ws://127.0.0.1:8765/ws/world?session=demo1`, greets with
-`WORLD_HELLO` (declaring `cube_1`), expects `WORLD_READY`, then follows the world
-protocol: `HOVER`/`GRAB`/`MOVE`/`RELEASE`, heartbeats and status panels.
+`WORLD_HELLO` (declaring `cube_1`) as soon as the socket reaches `STATE_OPEN`, expects
+`WORLD_READY`, then follows the world protocol: `HOVER`/`GRAB`/`MOVE`/`RELEASE`, heartbeats
+and status panels. A host `WORLD_STOP` (session stopped) is surfaced in the status panel and
+stops reconnection for that dead session instead of retrying forever.
+
+## 4b. Validate the Godot project headlessly (P4-D1)
+
+`scripts/check_godot.py` wraps the standard Godot 4.3 headless checks so a change can be
+re-verified with one command. It resolves the engine via `--exe`, then `SAGA_GODOT_EXE`,
+then `PATH`, then common install directories, and it refuses .NET/Mono builds and non-4.3
+versions by default.
+
+```bat
+set SAGA_GODOT_EXE=C:\Tools\Godot_v4.3-stable_win64.exe
+.venv\Scripts\python scripts\check_godot.py            :: import + per-script parse checks
+.venv\Scripts\python scripts\check_godot.py --smoke    :: + instantiate main.tscn (no network)
+.venv\Scripts\python scripts\check_godot.py --json     :: machine-readable report
+```
+
+Exit codes: `0` all requested checks passed, `1` a check failed, `2` Godot executable not
+found, `3` unsupported engine version, `4` Mono/.NET build, `5` could not launch Godot or
+could not determine its version. `--allow-mono` and `--allow-version-mismatch` are deliberate
+operator overrides only; the project targets standard 4.3.
+
+The smoke test (`godot/tests/scene_smoke.gd`, DEV-P4-4) loads and instantiates `main.tscn`
+WITHOUT adding it to the SceneTree, so `_ready()` and networking never run. It asserts that
+the scene loads, the expected nodes and scripts exist, and the documented `WorldClient`
+defaults/methods/signals are intact.
+
+> **Status on the development machine:** Godot is not installed here, so the harness exits
+> `2` with install instructions and **no engine execution result is claimed**. Once Godot 4.3
+> is installed, run the command above and attach its output to the Phase 4 evidence.
+
 
 ## 5. Real sensor data
 
 Sessions created through the REST API with NO registered sensors show
 `WAITING_FOR_SENSORS`, then (correctly) `CALIBRATION_REQUIRED`; interaction stays inhibited
-by design (tests/test_bridge.py covers this safe-stop). Real sensors plus a real calibration
-move the state machine forward — that full path is NOT yet exercised on physical hardware
-(see PHASE4_IMPLEMENTATION_REPORT.md and the migration report). A fully SYNTHETIC end-to-end
-check of the fusion path runs from this repository with:
+by design (tests/test_bridge.py covers this safe-stop). Real sensors plus the canonical
+calibration move the state machine forward — that full live-two-phone path is NOT yet exercised
+on physical hardware in this environment (see PHASE4_IMPLEMENTATION_REPORT.md and the migration
+report). A SYNTHETIC end-to-end check of the fusion path runs from this repository with:
 `SAGA_CALIBRATION_DIR=calibration/example_synthetic SAGA_ALLOW_SYNTHETIC_CALIBRATION=1` and
-`scripts/e2e_fusion_live.py` (see docs/testing.md).
+`scripts/e2e_fusion_live.py` (see docs/testing.md). The normal live host uses the canonical
+`calibration/research_dataset_rig` automatically (no SAGA_RIG_ID / no source selection).
 
 ## 6. Heartbeat and reconnection
 

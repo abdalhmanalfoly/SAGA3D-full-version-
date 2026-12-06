@@ -1,3 +1,33 @@
+# SAGA3D Physical Calibration Workflow (DEPRECATED / REMOVED)
+
+> **Status: retired.** This document describes the former checkerboard / physical-calibration workflow.
+> That workflow is **not** part of SAGA 3D any more.
+>
+> - There is **one official calibration**: the canonical rig at `calibration/research_dataset_rig/`
+>   (real public OpenCV stereo dataset provenance). It is auto-loaded by the host at startup.
+> - The host never asks for checkerboard captures, never blocks on "not calibrated", and never offers a
+>   source-selection or physical-calibration UI/API.
+> - The endpoints/modules described below (`/physical-calibration*`, capture-mark, `PhysicalCalibrationManager`,
+>   `capture_pairs`) have been removed.
+>
+> Use these current references instead:
+> - `docs/CANONICAL_CALIBRATION_MIGRATION.md` — what changed and why.
+> - `docs/CANONICAL_CALIBRATION_VERIFICATION.md` — verification evidence.
+> - `docs/spatial.md` — current live operator procedure (no checkerboard step).
+> - `calibration/research_dataset_rig/provenance/dataset_profile.json` — provenance (numbers unchanged).
+
+The original content is retained below only as historical record of the removed design; it must not be used
+as the current operator procedure.
+
+---
+## Historical content (removed design)
+
+The sections below described a guided physical checkerboard workflow that no longer exists in code. Key
+removed surfaces: `PhysicalCalibrationManager`, `/api/sessions/{id}/physical-calibration*`,
+`/api/sessions/{id}/calibration/capture-mark`, the sensor-page physical workflow UI, and the
+`scripts/calibrate.py` capture/intrinsics/rig subcommands. The canonical calibration is now fixed and
+auto-loaded; physical accuracy is validated by measurement against known points, not by this workflow.
+
 # SAGA3D Physical Calibration Workflow
 
 ## Scope

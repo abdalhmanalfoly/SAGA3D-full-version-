@@ -38,7 +38,7 @@ Actual rerun results (2026-12-04):
 - Demo coordination/gesture: PASS (asserted)
 
 Notes:
-- 8 skipped tests are offline-dataset tests (	est_dataset_offline.py, 	est_physical_calibration_workflow.py) when datasets/assets are not present.
+- Offline-dataset tests (`host/tests/test_dataset_offline.py`) skip when the public dataset assets are not present. The retired physical-calibration workflow tests were removed with the canonical-calibration migration.
 - A flaky timing-sensitive bridge move test was stabilized by draining until confirmed/move frames are observed (no behavior change to production code).
 
 ## 3. Example negotiation logs (real output of `scripts/demo_coordination.py`)

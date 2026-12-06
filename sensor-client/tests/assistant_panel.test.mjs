@@ -5,7 +5,6 @@ import {
   ASSISTANT_STATE_TEXT,
   AssistantPoller,
   classifyAssistantState,
-  defaultPairToken,
   metricState,
 } from "../src/assistant_panel.js";
 
@@ -55,11 +54,16 @@ test("per-metric state never turns missing data into OK or green", () => {
   assert.equal(metricState(false), "warn");
 });
 
-test("pair token is safe and unique enough for the host contract", () => {
-  const a = defaultPairToken();
-  const b = defaultPairToken();
-  assert.match(a, /^[A-Za-z0-9_-]{4,64}$/);
-  assert.notEqual(a, b);
+test("there is exactly one assistant endpoint: the live session snapshot", async () => {
+  const urls = [];
+  const poller = new AssistantPoller({
+    getSessionId: () => "sess_1234",
+    fetchImpl: async (url) => { urls.push(url); return response({ body: readyPayload }); },
+    doc: fakeDoc(),
+  });
+  await poller.refresh();
+  assert.deepEqual(urls, ["/api/sessions/sess_1234/stereo-assistant"]);
+  assert.equal(urls.some((u) => u.startsWith("/api/dataset/")), false);
 });
 
 test("default fetch keeps the global receiver (no Illegal invocation)", async () => {
@@ -207,13 +211,13 @@ test("polling continues after a recoverable network error", async () => {
   assert.deepEqual(received, payload);
 });
 
-test("capture and calibration actions use metadata-only REST calls", async () => {
+test("calibration actions use only the generic reload/invalidate REST calls", async () => {
   const calls = [];
   const fakeDoc = { getElementById: () => null };
   const fetchImpl = async (url, opts = {}) => {
     calls.push({ url, opts, body: opts.body ? JSON.parse(opts.body) : null });
     if (opts.method === "POST") {
-      return { ok: true, text: async () => JSON.stringify({ status: "pending", pair_token: "pair_abc" }) };
+      return { ok: true, text: async () => JSON.stringify({ status: "ok" }) };
     }
     return { ok: true, json: async () => ({ session_state: "stopped" }), text: async () => "" };
   };
@@ -221,42 +225,24 @@ test("capture and calibration actions use metadata-only REST calls", async () =>
     getSessionId: () => "sess_1234", getLocalSensorId: () => "phone_left",
     fetchImpl, doc: fakeDoc, onLog: () => {},
   });
-  await poller.markCapture({
-    pairToken: "pair_abc", sensorId: "phone_left", filename: "left_640x480_1.png",
-    imageWidth: 640, imageHeight: 480, capturedAtMs: 123456,
-  });
-  assert.equal(calls[0].url, "/api/sessions/sess_1234/calibration/capture-mark");
-  assert.deepEqual(calls[0].body, {
-    pair_token: "pair_abc", sensor_id: "phone_left", filename: "left_640x480_1.png",
-    image_width: 640, image_height: 480, captured_at_ms: 123456,
-  });
-  assert.equal("image" in calls[0].body, false);
-  assert.equal("video" in calls[0].body, false);
-
   await poller.reloadCalibration();
   assert.equal(calls.find((c) => c.url.endsWith("/calibration/reload")).opts.method, "POST");
   await poller.invalidateSensor("phone_left", "camera moved");
   const inv = calls.find((c) => c.url.endsWith("/calibration/invalidate"));
   assert.deepEqual(inv.body, { sensor_id: "phone_left", reason: "camera moved" });
+  // The retired physical-capture workflow must not be reachable from the client.
+  assert.equal(calls.some((c) => c.url.includes("capture") || c.url.includes("physical-calibration")), false);
+  assert.equal(typeof poller.markCapture, "undefined");
 });
 
-test("research dataset source polls the dataset endpoint without requiring a session", async () => {
+test("a missing session never falls back to an offline dataset or source endpoint", async () => {
   const calls = [];
-  const payload = {
-    ...readyPayload,
-    calibration_source: "research_dataset",
-    physical_device_ready: false,
-    assessment: { green_light: { ready: false }, reasons: ["no hardware timestamps"] },
-  };
   const poller = new AssistantPoller({
     getSessionId: () => "",
-    getSource: () => "research_dataset",
-    getDatasetPair: () => "14",
-    fetchImpl: async (url) => { calls.push(url); return response({ body: payload }); },
+    fetchImpl: async (url) => { calls.push(url); return response({ body: readyPayload }); },
     doc: fakeDoc(),
   });
   await poller.refresh();
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0], "/api/dataset/stereo-assistant?pair=14");
-  assert.equal(poller.lastPayload.physical_device_ready, false);
+  assert.equal(calls.length, 0);
+  assert.equal(poller.lastPayload, null);
 });

@@ -2,7 +2,7 @@
 #
 # This is the CONSOLIDATED main development workspace for all of SAGA 3D:
 #   Phase 1  sensor acquisition      -> sensor-client/ + host/app (sensor, registry, protocol)
-#   Phase 2  calibration + 3D fusion -> host/app/spatial/ + scripts/calibrate.py
+#   Phase 2  calibration + 3D fusion -> host/app/spatial/ (canonical calibration auto-loaded)
 #   Phase 3  coordination + gesture  -> host/app/coordination/ + host/app/gesture/
 #   Phase 4  Godot world adapter     -> adapter/ + godot/
 # Everything runs in ONE process (FastAPI): /ws/sensor (browser sensors) and /ws/world (Godot).
@@ -32,6 +32,10 @@ copy .env.example .env
 
 (then open http://127.0.0.1:8765/client/ in the browser(s) acting as cameras)
 ```
+
+Calibration is automatic: the host loads the single canonical rig from `calibration/research_dataset_rig/`
+(640x480, 4:3). No checkerboard capture and no source selection. See
+`docs/CANONICAL_CALIBRATION_MIGRATION.md`.
 
 ```bat
 cd godot

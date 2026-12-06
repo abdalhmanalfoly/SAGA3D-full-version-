@@ -20,6 +20,7 @@ A, B = "phone_left", "phone_right"
 def fsettings(make_settings, tmp_path):
     s = make_settings()
     s.fusion.spatial.calibration_dir = str(tmp_path / "cal")
+    s.fusion.spatial.rig_id = "default_rig"            # synthetic store below; matches its artifact rig_id
     s.fusion.spatial.allow_synthetic_calibration = True
     s.fusion.smoothing.enabled = False
     st = CalibrationStore(tmp_path / "cal", "default_rig")
@@ -90,26 +91,39 @@ def test_two_websocket_sensors_are_fused_into_a_3d_estimate(fclient, sid, clock)
         assert st["fusion"]["latest"]["wrist"]["status"] == "TRACKING_MULTI_VIEW"              # also in the session summary
 
 
-def test_default_sensor_ids_need_an_operator_binding(fclient, sid, clock):
+def test_unlabelled_sensors_auto_bind_in_registration_order(fclient, sid, clock):
     with fclient.websocket_connect("/ws/sensor") as a, fclient.websocket_connect("/ws/sensor") as b:
         ia = register(a, sid, client_id="client_aaaaaaaa")["sensor_id"]
         ib = register(b, sid, client_id="client_bbbbbbbb")["sensor_id"]
         assert (ia, ib) == ("sensor_01", "sensor_02")
+        # No operator action and no checkerboard: registration alone binds the canonical cameras in order.
+        cal = fclient.get(f"/api/sessions/{sid}/calibration").json()
+        assert cal["bindings"] == {ia: A, ib: B}
         pump(a, b, ((ia, CAMS[A]), (ib, CAMS[B])), sid, clock)
         r = fusion(fclient, sid)["latest"]["wrist"]
-        assert r["status"] == "CALIBRATION_REQUIRED" and "NOT_BOUND" in r["message"] and r["world_xyz_m"] is None
+        assert r["status"] == "TRACKING_MULTI_VIEW" and np.linalg.norm(np.array(r["world_xyz_m"]) - X) < 1e-6
+
+        # The binding API still guards bad input.
         assert fclient.post(f"/api/sessions/{sid}/calibration/bindings", json={"sensor_id": "sensor_09", "camera_id": A}).status_code == 404
         assert fclient.post(f"/api/sessions/{sid}/calibration/bindings", json={"sensor_id": ia, "camera_id": "bad id!"}).status_code == 422
         assert fclient.post(f"/api/sessions/{sid}/calibration/bindings", json={"sensor_id": ia, "camera_id": A, "x": 1}).status_code == 422
-        for s_, c_ in ((ia, A), (ib, B)):
-            assert fclient.post(f"/api/sessions/{sid}/calibration/bindings", json={"sensor_id": s_, "camera_id": c_}).status_code == 200
+
+        # An explicit unbind is an operator decision: later observations must not silently re-bind it.
+        assert fclient.post(f"/api/sessions/{sid}/calibration/bindings", json={"sensor_id": ia, "camera_id": None}).status_code == 200
+        keep = pump.seq.get(ia, 0)
+        send(a, wire_obs(sid, ia, CAMS[A], X, keep, clock.now_ms()))
+        pump.seq[ia] = keep + 1
+        cal = fclient.get(f"/api/sessions/{sid}/calibration").json()
+        assert ia not in cal["bindings"] and ib in cal["bindings"]
+        assert not fclient.get(f"/api/sessions/{sid}/calibration").json()["sensors"][ia]["ok"]
+
+        # The operator can still bind explicitly to a specific canonical camera.
+        assert fclient.post(f"/api/sessions/{sid}/calibration/bindings", json={"sensor_id": ia, "camera_id": A}).status_code == 200
         pump(a, b, ((ia, CAMS[A]), (ib, CAMS[B])), sid, clock)
         r = fusion(fclient, sid)["latest"]["wrist"]
         assert r["status"] == "TRACKING_MULTI_VIEW" and np.linalg.norm(np.array(r["world_xyz_m"]) - X) < 1e-6
         cal = fclient.get(f"/api/sessions/{sid}/calibration").json()
         assert cal["bindings"] == {ia: A, ib: B} and cal["sensors"][ia]["ok"] and cal["report"]["can_triangulate"]
-        fclient.post(f"/api/sessions/{sid}/calibration/bindings", json={"sensor_id": ia, "camera_id": None})   # unbind
-        assert not fclient.get(f"/api/sessions/{sid}/calibration").json()["sensors"][ia]["ok"]
 
 
 def test_operator_invalidation_via_api_blocks_fusion_and_persists(fclient, sid, clock, fsettings):

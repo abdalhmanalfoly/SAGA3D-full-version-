@@ -219,6 +219,59 @@ def test_second_world_client_rejected(saga_server):
     run_on_loop(saga_server, flow())
 
 
+def test_godot_reconnect_releases_lock_and_rehandshakes(saga_server):
+    """A closed Godot connection must free the one-client lock; the next hello is a clean handshake."""
+    session = create_session(saga_server["app"])
+    port = saga_server["port"]
+    world = saga_server["app"].state.saga4["worlds"][session]
+
+    async def flow():
+        url = f"ws://127.0.0.1:{port}/ws/world?session={session}"
+
+        async def one(client_id, objects):
+            async with websockets.connect(url, max_size=1 << 16) as ws:
+                await ws.send(json.dumps(hello_msg(session, client_id=client_id, objects=objects)))
+                while True:
+                    msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
+                    if msg.get("message_type") == "WORLD_READY":
+                        return msg
+
+        first = await one("godot_1", [{"object_id": "cube_1", "position": [0.0, 0.04, -1.6], "grabbable": True}])
+        assert first["accepted_objects"] == ["cube_1"]
+        for _ in range(40):                              # server reader notices the close in its own task
+            if world.conn is None:
+                break
+            await asyncio.sleep(0.05)
+        assert world.conn is None                        # lock released, not orphaned
+
+        second = await one("godot_2", [{"object_id": "cube_2", "position": [0.2, 0.04, -1.6], "grabbable": True}])
+        assert second["accepted_objects"] == ["cube_2"]  # fresh declaration, no stale cube_1
+        assert second["transform_fingerprint"] == first["transform_fingerprint"]
+
+    run_on_loop(saga_server, flow())
+
+
+def test_first_client_frame_must_be_world_hello(saga_server):
+    """A HEARTBEAT/OBJECT_STATE/ACK before WORLD_HELLO must be refused, never registered."""
+    session = create_session(saga_server["app"])
+    port = saga_server["port"]
+
+    async def flow():
+        url = f"ws://127.0.0.1:{port}/ws/world?session={session}"
+        async with websockets.connect(url, max_size=1 << 16) as ws:
+            await ws.send(json.dumps({"protocol_version": "1.0", "message_type": "HEARTBEAT",
+                                      "session_id": session, "sequence_number": 0,
+                                      "timestamp_ms": int(time.time() * 1000), "fps": 60, "state": "READY"}))
+            msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
+            assert msg.get("message_type") == "ERROR"
+            assert msg.get("error_code") == "HELLO_REQUIRED" and msg.get("fatal") is True
+            with pytest.raises(websockets.exceptions.ConnectionClosed):
+                await asyncio.wait_for(ws.recv(), timeout=5)
+
+    run_on_loop(saga_server, flow())
+    assert saga_server["app"].state.saga4["worlds"][session].conn is None
+
+
 def test_stale_sequence_reported_not_fatal(saga_server):
     session = create_session(saga_server["app"])
     port = saga_server["port"]

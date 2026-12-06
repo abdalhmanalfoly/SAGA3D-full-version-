@@ -42,6 +42,14 @@ def connect(world):
     return world.register_client(msg, 1000.0)
 
 
+def connect_objects(world, objects):
+    """Handshake with an explicit object declaration (for reconnect/object-lifecycle tests)."""
+    msg = types.SimpleNamespace(sequence_number=0, fields={
+        "client_id": "godot_t",
+        "objects": [types.SimpleNamespace(object_id=oid, position=pos, grabbable=g) for (oid, pos, g) in objects]})
+    return world.register_client(msg, 1000.0)
+
+
 def send_ack(world, etype, eid, accepted=True, target="cube_1"):
     world.on_client_message(types.SimpleNamespace(message_type="ACK",
                                                   fields={"ack_event_type": etype, "event_id": eid,
@@ -278,6 +286,31 @@ def test_tracking_loss_freezes_then_cancels(world_cfg):
     assert len(cancels) == 1 and cancels[0]["cancel_reason"] == "TRACKING_LOST_TIMEOUT"
 
 
+def test_camera_loss_fallback_freezes_then_cancels(world_cfg):
+    """A camera dropping to single-view fallback is not trusted: freeze, then bounded safe cancel."""
+    world, session, clock, events = make_bridge(world_cfg)
+    connect(world)
+    frames, s = hover_then_grab(world, clock)
+    eid = request_id(frames)
+    drain_conn(world)
+    send_ack(world, "GRAB_REQUEST", eid, accepted=True)
+    drain_conn(world)
+    feed(world, clock, s, status="SINGLE_VIEW_FALLBACK")   # one camera lost mid-grab
+    frames, _ = drain_conn(world)
+    assert frames_of(frames, "POSE_UPDATE") == []          # no stale position is published
+    clock.advance(150)
+    world.tick()
+    frames, _ = drain_conn(world)
+    lost = [f for f in frames_of(frames, "INTERACTION_EVENT") if f.get("event_type") == "TRACKING_LOST"]
+    assert len(lost) == 1
+    clock.advance(world.gesture_cfg.grab_loss_timeout_ms + 150)
+    world.tick()
+    frames, _ = drain_conn(world)
+    cancels = [f for f in frames_of(frames, "INTERACTION_EVENT") if f.get("event_type") == "GRAB_CANCELLED"]
+    assert len(cancels) == 1 and cancels[0]["cancel_reason"] == "TRACKING_LOST_TIMEOUT"
+    assert not [f for f in frames_of(frames, "INTERACTION_EVENT") if f.get("event_type") == "MOVE_TARGET"]
+
+
 def test_calibration_invalid_blocks_interaction(world_cfg):
     world, session, clock, events = make_bridge(world_cfg)
     connect(world)
@@ -320,6 +353,61 @@ def test_second_godot_client_is_refused(world_cfg):
     world, session, clock, events = make_bridge(world_cfg)
     assert connect(world) is not None
     assert connect(world) is None                       # explicit reject: WORLD_CLIENT_EXISTS downstream
+
+
+def test_reconnect_after_disconnect_resets_stale_grab(world_cfg):
+    """A socket close is not a session stop: a reconnect must not inherit the old GRABBED state."""
+    world, session, clock, events = make_bridge(world_cfg)
+    connect(world)
+    frames, s = hover_then_grab(world, clock)
+    eid = request_id(frames)
+    drain_conn(world)
+    send_ack(world, "GRAB_REQUEST", eid, accepted=True)
+    drain_conn(world)
+    assert world.gesture.state.value == "GRABBED"
+
+    world.on_client_disconnect("test_drop")
+    assert world.conn is None and world.objects == {}
+    assert connect(world) is not None                   # same session, fresh hello
+    frames, _ = drain_conn(world)
+    assert frames_of(frames, "WORLD_READY")
+    assert world.gesture.state.value == "IDLE"          # stale interaction dropped
+    assert world.counters["world_stale_interaction_reset"] == 1
+
+    # The new client never received GRAB_REQUEST/GRAB_CONFIRMED, so no MOVE_TARGET may follow.
+    for _ in range(8):
+        feed_valid(world, clock, s, pos=(0.0, 0.05, 0.6), pinch=0.15)
+        clock.advance(60)
+        s += 1
+    time.sleep(0.12)
+    frames, _ = drain_conn(world)
+    moves = [f for f in frames_of(frames, "INTERACTION_EVENT") if f.get("event_type") == "MOVE_TARGET"]
+    assert moves == []
+
+
+def test_reconnect_discards_objects_not_redeclared(world_cfg):
+    world, session, clock, events = make_bridge(world_cfg)
+    assert connect_objects(world, [("cube_1", (0.0, 0.04, -1.6), True),
+                                   ("cube_2", (0.2, 0.04, -1.6), True)]) is not None
+    assert set(world.objects) == {"cube_1", "cube_2"}
+    world.on_client_disconnect("test_drop")
+    assert world.objects == {}
+    assert connect(world) is not None                   # hello re-declares only cube_1
+    assert set(world.objects) == {"cube_1"}
+    frames, _ = drain_conn(world)
+    ready = frames_of(frames, "WORLD_READY")[0]
+    assert ready["accepted_objects"] == ["cube_1"]
+
+
+def test_world_ready_carries_documented_transform_fingerprint(world_cfg):
+    world, session, clock, events = make_bridge(world_cfg)
+    assert connect(world) is not None
+    frames, _ = drain_conn(world)
+    ready = frames_of(frames, "WORLD_READY")[0]
+    assert ready["world_protocol_version"] == world_cfg.world_protocol_version == "1.0"
+    assert ready["transform_fingerprint"] == world.transform.fingerprint()
+    assert ready["transform"]["fingerprint"] == ready["transform_fingerprint"]
+    assert ready["accepted_objects"] == ["cube_1"]
 
 
 def test_object_registration_uses_inverse_transform(world_cfg):

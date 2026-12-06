@@ -17,11 +17,12 @@ import json
 import time
 
 from .config import WorldConfig
-from .protocol import (ParsedMessage, WorldProtocolError, parse_client_message)
+from .protocol import (MT_WORLD_HELLO, ParsedMessage, WorldProtocolError, parse_client_message)
 from .bridge import SessionWorld, WorldConnection
 
 # world-specific error codes (all non-fatal unless noted)
-FATAL_CODES = frozenset({"SESSION_MISMATCH", "SESSION_NOT_ACTIVE", "WORLD_CLIENT_EXISTS", "HELLO_TIMEOUT", "UNSUPPORTED_PROTOCOL_VERSION"})
+FATAL_CODES = frozenset({"SESSION_MISMATCH", "SESSION_NOT_ACTIVE", "WORLD_CLIENT_EXISTS", "HELLO_TIMEOUT",
+                         "HELLO_REQUIRED", "UNSUPPORTED_PROTOCOL_VERSION"})
 
 
 class WorldSocketSession:
@@ -69,7 +70,14 @@ class WorldSocketSession:
     async def _handshake(self) -> ParsedMessage:
         async def receive_hello() -> ParsedMessage:
             raw = await self.ws.receive_text()
-            return parse_client_message(raw, self.session_id, None)
+            parsed = parse_client_message(raw, self.session_id, None)
+            # The first frame MUST be WORLD_HELLO: register_client treats its objects/client_id as the
+            # scene declaration, so accepting OBJECT_STATE/ACK/HEARTBEAT here would register a client
+            # that never actually announced itself (and hide a broken handshake).
+            if parsed.message_type != MT_WORLD_HELLO:
+                raise WorldProtocolError("HELLO_REQUIRED",
+                                         f"first frame must be WORLD_HELLO, got {parsed.message_type}")
+            return parsed
 
         try:
             return await asyncio.wait_for(receive_hello(), timeout=self.cfg.hello_timeout_s)

@@ -21,7 +21,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from ..config import CalibrationQualityCfg
+from ..config import CANONICAL_RIG_ID, CalibrationQualityCfg
 from . import calibration_tool as T
 from . import geometry as G
 from .calibration_schema import CalibrationArtifact
@@ -41,8 +41,9 @@ SQUARE_ASSUMED_M = 0.025          # ASSUMPTION from the reference project, not d
 RIG_ID = "offline_opencv_pinhole"
 CAMERA_IDS = ("offline_left", "offline_right")
 
-# First-class, real research-dataset calibration profile. Deliberately separate from every physical rig.
-RESEARCH_RIG_ID = "research_dataset_rig"
+# The ONE canonical calibration rig. The historical directory name is kept so the existing (unchanged)
+# numerical artifacts and provenance remain valid; there is no second/alternative rig.
+RESEARCH_RIG_ID = CANONICAL_RIG_ID
 RESEARCH_CAMERA_IDS = ("dataset_left", "dataset_right")
 RESEARCH_WORLD_FRAME_ID = "board_frame"
 CALIBRATION_METHOD = ("OpenCV calibrateCamera (monocular) + solvePnP IPPE on one static reference board "
@@ -675,12 +676,12 @@ def install_research_profile(root: Path | str, calibration_root: Path | str, *, 
     """Generate and install genuine ``research_dataset_rig`` artifacts from the real offline dataset.
 
     The computation reuses the existing calibrate_intrinsics/calibrate_rig services. Only the final
-    identity/provenance is changed: camera ids become ``dataset_left``/``dataset_right``, rig becomes
-    ``research_dataset_rig``, and a structured provenance block is attached. Nothing is written to the
-    physical ``default_rig`` or to the downloaded images.
+    identity/provenance is changed: camera ids become ``dataset_left``/``dataset_right``, rig becomes the
+    canonical ``research_dataset_rig``, and a structured provenance block is attached. Nothing is written
+    to the downloaded images.
     """
     if RESEARCH_RIG_ID in ("default_rig", RIG_ID):
-        raise OfflineCalibrationError("UNSAFE_RIG", "research dataset rig must be separate from physical rigs")
+        raise OfflineCalibrationError("UNSAFE_RIG", "canonical rig must not collide with intermediate dataset rigs")
     root, calibration_root = Path(root), Path(calibration_root)
     repo_root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[3]
     out = Path(out) if out is not None else root / "outputs"

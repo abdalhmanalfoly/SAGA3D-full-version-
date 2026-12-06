@@ -42,14 +42,23 @@ both frames stay right-handed.
 
 1. Place two marked physical points inside the calibrated camera volume, well separated
    (≥ 0.5 m apart, different heights).
-2. Read their fusion `world_xyz_m` (host TRUST/pose output or `GET /api/sessions/{id}/fusion`).
-3. Watch the same points pass under the Godot hand marker; extract the marker position.
+2. Read their fusion `world_xyz_m` (`GET /api/sessions/{id}/fusion` →
+   `latest.wrist.world_xyz_m` after pointing at the point; this is the raw rig value).
+3. Watch the same points pass under the Godot hand marker; read the scene position from
+   the editor's Remote scene tree (`HandMarker.global_position`) at rest. The host has
+   already sent it as `POSE_UPDATE.position`, and `hand_marker.gd` only lerps toward that
+   target — it never re-applies the transform.
 4. Insert both pairs into the formula above (symbolically or with a scratch script) and
    confirm BOTH reproduce the expected Godot positions within a few centimetres.
 
-Agreement at ONE point fixes the translation, agreement at TWO confirms the rotation/scale.
-If the second point disagrees, adjust `R` (typical camera mounting error: a 90° rotation
-about one axis) — never patch the transform in Godot or in the bridge.
+Record the readings (raw rig, expected Godot, observed Godot, delta). Agreement at ONE
+point fixes the translation, agreement at TWO confirms the rotation/scale. If the second
+point disagrees, adjust `R` (typical camera mounting error: a 90° rotation about one axis)
+in `config/world.yaml` — never patch the transform in Godot or in the bridge. Any change
+requires restarting the host (the transform is loaded once at startup) and re-running both
+points.
+
+With the current defaults: `godot = (rig_x, rig_z, -rig_y - 1.6)` (scale 1.0).
 
 ## Fingerprint / invalidation
 
@@ -59,10 +68,14 @@ about one axis) — never patch the transform in Godot or in the bridge.
 1|1,0,0|0,0,1|0,-1,0|0,0,-1.6|False|x:-2..2;y:-0.2..2;z:-4..0.2
 ```
 
-It is logged when the adapter attaches, sent in `WORLD_READY.transform_fingerprint`, and
-treated as an identity: a change of fingerprint means the smoothed track and any active
-interaction MUST reset (a different world frame silently mixed into one grab would be a
-safety fault).
+It is logged when the adapter attaches, sent in `WORLD_READY.transform_fingerprint`
+(and mirrored at `WORLD_READY.transform.fingerprint`), and treated as an identity: a
+change of fingerprint means the smoothed track and any active interaction MUST reset (a
+different world frame silently mixed into one grab would be a safety fault). In the current
+build the transform is loaded once at startup, so a live fingerprint change only occurs
+after a host/config restart; the bridge still detects and handles one
+(`test_transform_change_resets_interaction` drives a different transform and asserts the
+active grab is cancelled).
 
 ## Known limits
 

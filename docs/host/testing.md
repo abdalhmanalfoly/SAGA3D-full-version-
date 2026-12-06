@@ -27,9 +27,9 @@ On Windows with the project venv, use `.venv\Scripts\python.exe -m pytest` (and
 | **Phase 2** fusion engine: every status, outlier handling, never-falsely-trusted cases, hold/loss, recovery, calibration lifecycle, result contract | `host/tests/test_spatial_fusion.py` |
 | **Phase 2** through the real host: WebSocket sensors → fusion → API, bindings, invalidation, tick-driven loss, fault isolation, logs | `host/tests/test_spatial_integration.py` |
 | Live stereo assistant: five metrics, invalid/missing calibration, epipolar rejection, sync/ambiguity, volume sampling, guidance confirmation/hysteresis/cooldown, real WebSocket → REST, disabled fusion | `host/tests/test_live_assistant.py` |
-| Atomic capture-pair manifests: two marks, metadata-only/no images, idempotence, path safety, session mismatch, API 404/409/422 behavior | `host/tests/test_capture_pairs.py` |
-| Offline public-image calibration: dataset validation, monocular/rig/stereo/epipolar/triangulation gates (software evidence only) | `host/tests/test_offline_calibration.py` and `scripts/offline_calibration.py` |
-| Assistant UI green-gate classification, unavailable/degraded transitions, metadata-only capture/calibration actions | `sensor-client/tests/assistant_panel.test.mjs` |
+| Canonical calibration (single source): host auto-loads, two-sensor auto-bind, live assistant uses canonical geometry, no NOT_CALIBRATED blocker, retired physical/source endpoints 404 | `host/tests/test_canonical_calibration.py` |
+| Offline public-image dataset provenance + diagnostic replay (not a live source) | `host/tests/test_dataset_offline.py` and `scripts/offline_calibration.py` |
+| Assistant UI green-gate classification, unavailable/degraded transitions, live-session polling only (no dataset/source fallback) | `sensor-client/tests/assistant_panel.test.mjs` |
 | Live two-sensor run against a running host (uses the real browser `SensorLink`, synthetic landmarks) | `sensor-client/tests/e2e_live.mjs` (manual: `node tests/e2e_live.mjs http://localhost:8765`) |
 
 Phase 2 live synthetic run (real clock, real 50 ms tick; needs the example rig):
@@ -73,23 +73,26 @@ a webcam can usually be opened by only one tab at a time).
 11. **Overload.** Throttle the CPU (DevTools → Performance → 6× slowdown) or lower `target_update_hz` to see the
     rate settle lower with `overloaded` flags and no growing delay (frames are dropped, never queued).
 
-12. **Calibration frame.** With the camera running press *Save calibration frame*: a PNG named `<sensor>_<W>x<H>_<time>.png`
-    downloads to the device, its size equals the stream resolution, and the network tab shows no upload.
+12. **Canonical calibration auto-load (no checkerboard).** Start the host and open `/client/operator.html`.
+    Expect `GET /api/calibration` (or the session calibration panel) to show the canonical rig
+    `research_dataset_rig` with both cameras loaded and `can_triangulate=true` — without any capture step.
 
-13. **Live assistant without calibration.** With two sensors connected but no valid operator calibration, expect a gray
-    `NOT_CALIBRATED`/unavailable banner, no fabricated baseline/rotation/volume, and a `RECALIBRATE` guidance code. No
-    metric card may be green and the network panel must show no image/upload request.
-14. **Atomic capture marks.** Save one frame on each sensor page, type the same pair token on both, and press *Mark saved frame
-    in pair*. Expect `pending` after the first mark and `complete` after the second; inspect
-    `calibration/<rig>/capture_pairs/<token>/pair.json` and confirm it references two distinct sensor filenames,
-    `images_uploaded: false`, and no PNG in that directory. Reusing conflicting metadata must return 409 and leave the file unchanged.
-15. **Validity and recovery.** With a valid operator calibration and two cameras, confirm the five metric cards, geometry,
-    volume and guidance come from the live snapshot. Stop one camera and expect degraded/not-ready rather than green; restart it
+13. **Live assistant before observations.** With two sensors connected but no hand visible, expect
+    `CALIBRATED_NO_OBSERVATIONS` (not `NOT_CALIBRATED`), no fabricated green/ready state, and no
+    image/upload request in the network panel.
+
+14. **Auto-bind + live geometry.** Register two phones (any requested ids; hints like `left`/`right` help).
+    Confirm `/api/sessions/{id}/calibration` shows deterministic bindings to `dataset_left`/`dataset_right`
+    with no manual capture/mark step. When both see the hand, the stereo-assistant should report
+    `geometry.source == canonical_calibration` and real metrics.
+
+15. **Validity and recovery.** Stop one camera and expect degraded/not-ready rather than green; restart it
     and confirm recovery. A stale or invalid observation must not turn a metric green.
-16. **Invalidation.** Press *Invalidate this camera* only after a physical move (or on a disposable test artifact). Expect the
-    calibration state to become recalibration-required and geometry to disappear; reload must not resurrect the invalid artifact.
-    With no calibration and no hand, guidance must never claim a camera direction from image content.
 
-Record the browser, device, OS and results for each step when you run it. Physical calibration/fusion validation: `docs/spatial.md` §3 and §11;
-the operator sequence is in `docs/SAGA3D_PHASE2_LIVE_CALIBRATION_RUNBOOK.md`; guidance semantics are in
-`docs/SAGA3D_GUIDED_CAMERA_POSITIONING.md`.
+16. **Invalidation.** Use the invalidate API only after a physical move (or on a disposable test artifact).
+    Expect the calibration state to become recalibration-required and geometry to disappear; reload must not
+    resurrect the invalid artifact. With no hand, guidance must never claim a camera direction from image content.
+
+Record the browser, device, OS and results for each step when you run it. Canonical-calibration migration and
+the real-Android NOT-TESTED steps: `docs/CANONICAL_CALIBRATION_MIGRATION.md` and
+`docs/CANONICAL_CALIBRATION_VERIFICATION.md`. Guidance semantics: `docs/SAGA3D_GUIDED_CAMERA_POSITIONING.md`.

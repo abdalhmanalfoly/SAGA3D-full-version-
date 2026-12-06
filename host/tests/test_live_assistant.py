@@ -197,6 +197,7 @@ def test_invalid_calibration_guidance_is_recalibrate_not_move_camera(tmp_path):
 def asettings(make_settings, tmp_path):
     s = make_settings()
     s.fusion.spatial.calibration_dir = str(tmp_path / "assistant_cal")
+    s.fusion.spatial.rig_id = "default_rig"            # synthetic store below; matches its artifact rig_id
     s.fusion.spatial.allow_synthetic_calibration = True
     s.fusion.smoothing.enabled = False
     s.assistant.workspace.min_m = WORK["min_m"]
@@ -241,7 +242,7 @@ def test_sensor_page_assistant_endpoint_uses_real_websocket_observations(aclient
         body = p.json()
         assert body["mode"] == "tracking"
         assert body["calibration_validity"]["state"] == "STEREO_CALIBRATION_VALID"
-        assert body["geometry"]["baseline_m"] > 0 and body["geometry"]["source"] == "operator_calibration"
+        assert body["geometry"]["baseline_m"] > 0 and body["geometry"]["source"] == "canonical_calibration"
         assert body["assessment"]["common_visibility"]["common_landmark_count"] == 5
         assert body["assessment"]["synchronization"]["skew_ms"] == 0
         assert body["assessment"]["epipolar"]["mean_error_px"] < 1.0

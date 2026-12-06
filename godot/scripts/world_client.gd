@@ -32,6 +32,7 @@ const KNOWN_EVENT_TYPES := ["HOVER_ENTER", "HOVER_EXIT", "GRAB_REQUEST", "GRAB_C
 @export var host: String = "127.0.0.1"
 @export var port: int = 8765
 @export var ws_path: String = "/ws/world"
+@export var ws_scheme: String = "ws"      # "ws" or "wss" (set via --ws_scheme=wss for TLS hosts)
 @export var client_id: String = "godot_1"
 @export var heartbeat_interval_s: float = 5.0
 @export var reconnect_min_s: float = 1.0      # bounded reconnection: 1 s backoff growing to the cap, then the cap
@@ -55,12 +56,33 @@ var _invalid_count := 0
 var _dropped_count := 0
 
 func _ready() -> void:
+	_apply_cmdline_args()
 	_reconnect_delay = reconnect_min_s
 	_set_regime("IDLE", "no session configured yet")
+
+func _apply_cmdline_args() -> void:
+	# Launcher passes connection settings as user args: --session=... --host=... --port=... --ws_scheme=ws|wss
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--session="):
+			session_id = arg.substr(10)
+		elif arg.begins_with("--host="):
+			host = arg.substr(7)
+		elif arg.begins_with("--port="):
+			port = int(arg.substr(7))
+		elif arg.begins_with("--ws_path="):
+			ws_path = arg.substr(10)
+		elif arg.begins_with("--ws_scheme="):
+			ws_scheme = arg.substr(12)
 
 func set_session(sid: String) -> void:
 	if sid == session_id:
 		return
+	_open = false
+	if _peer.get_ready_state() != WebSocketPeer.STATE_CLOSED:
+		# connect_to_url() accepts STATE_CLOSING and _clear() resets the peer, so the new session
+		# can start immediately; the old socket is torn down by the reconnect. Without this a
+		# session switch after WORLD_STOP/fatal would keep the stale socket (and stale _open).
+		_peer.close()
 	session_id = sid
 	_seq_control = 0
 	_seq_pose = 0
@@ -74,6 +96,7 @@ func set_session(sid: String) -> void:
 		_start_connect()
 
 func set_regime_idle(message: String) -> void:
+	_open = false
 	_set_regime("CLOSED", message)   # e.g. host reported SHUTTING_DOWN/STOPPED: no retry storm
 	_peer.close()
 
@@ -81,7 +104,10 @@ func register_object(object_id: String, node: Node3D) -> void:
 	objects[object_id] = node
 
 func _url() -> String:
-	return "ws://%s:%d%s?session=%s" % [host, port, ws_path, session_id]
+	var scheme := ws_scheme.strip_edges().to_lower()
+	if scheme != "ws" and scheme != "wss":
+		scheme = "ws"
+	return "%s://%s:%d%s?session=%s" % [scheme, host, port, ws_path, session_id]
 
 func _start_connect() -> void:
 	if session_id == "":
@@ -95,12 +121,25 @@ func _start_connect() -> void:
 
 # ------------------------------------------------------------------ poll loop
 func _process(delta: float) -> void:
-	if session_id == "" or _regime == "CLOSED":
+	if session_id == "":
+		_peer.poll()                                  # a cleared session may still be finishing a close
+		return
+	if _regime == "CLOSED":
+		# set_regime_idle() / a fatal error requested a clean close. close() only advances inside
+		# poll(), so keep polling this peer (no reconnect) until the close handshake completes.
+		_peer.poll()
 		return
 	_peer.poll()                                      # REQUIRED every frame in Godot 4.x: the WebSocketPeer
 	                                                  # state machine (incl. the HTTP handshake) only advances in poll()
 	var rs: int = _peer.get_ready_state()
 	if rs == WebSocketPeer.STATE_OPEN:
+		if not _open:
+			# First OPEN frame: announce the scene. Without WORLD_HELLO the host never sends
+			# WORLD_READY (5 s hello timeout), so this transition is the handshake trigger.
+			_open = true
+			_last_heartbeat_ms = int(Time.get_unix_time_from_system() * 1000.0)
+			_set_regime("CONNECTED", _url())
+			send_hello()
 		_poll_messages()
 		_maybe_heartbeat()
 		return
@@ -158,6 +197,15 @@ func _handle_frame(text: String) -> void:
 				_drop("control", seq)
 				return
 			_seq_control = seq
+		"WORLD_STOP":
+			if seq <= _seq_control:
+				_drop("control", seq)
+				return
+			_seq_control = seq
+			# Session is stopping: surface the reason, release anything held (main.gd reacts to
+			# connected_changed=false) and stop retrying this now-dead session (no retry storm).
+			host_state_changed.emit("STOPPED", str(msg.get("reason", "session stopped")), msg)
+			set_regime_idle("session stopped by host")
 		"ERROR":
 			var fatal: bool = bool(msg.get("fatal", false))
 			host_error.emit(str(msg.get("error_code", "?")), str(msg.get("detail", "")), fatal)
@@ -165,7 +213,7 @@ func _handle_frame(text: String) -> void:
 				if retry_after_fatal:
 					_regime = "RECONNECTING"      # permitted at operator discretion
 				else:
-					_set_regime("CLOSED", "%s: %s (fatal)" % [msg.get("error_code"), msg.get("detail")])
+					set_regime_idle("%s: %s (fatal)" % [msg.get("error_code"), msg.get("detail")])
 		_:
 			_invalid("UNSUPPORTED_MESSAGE_TYPE", mt)
 

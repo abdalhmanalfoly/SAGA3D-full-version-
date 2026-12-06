@@ -3,12 +3,11 @@
 spatial:
   enabled: true
   targets: [wrist]                 # landmark ids fused independently (any id the sensors send)
-  # physical = operator's cameras/default_rig. research_dataset = REAL public dataset images in a separate
-  # research_dataset_rig; it is never physical-device readiness. Can be overridden per session via the API.
-  calibration_source: physical
   calibration_dir: calibration     # <dir>/<rig_id>/<camera_id>.json  (+ history/)
-  rig_id: default_rig              # PHYSICAL rig only; dataset mode selects research_dataset_rig itself
-  research_dataset_dir: data/offline_calibration
+  # The ONE official calibration. Loaded automatically at session start; there is no source selector.
+  # The directory keeps its historical name so the existing artifacts/provenance remain valid.
+  rig_id: research_dataset_rig
+  research_dataset_dir: data/offline_calibration   # provenance/diagnostic replay only, not a live source
   allow_synthetic_calibration: false   # artifacts flagged synthetic are refused unless true (tests only)
   subtract_half_pixel: true        # landmark px (MediaPipe, edge-origin) -> OpenCV px (centre-origin): u_cv = x_px - 0.5
   recent_results: 50               # per-session ring buffer served by the API

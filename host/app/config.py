@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Literal, Mapping
+from typing import Mapping
 
 import numpy as np
 import yaml
@@ -98,31 +98,24 @@ class ClientCfg(_Cfg):
     max_buffered_bytes: int = Field(65536, ge=1024)
 
 
-CALIBRATION_SOURCE_PHYSICAL = "physical"
-CALIBRATION_SOURCE_RESEARCH_DATASET = "research_dataset"
-CALIBRATION_SOURCES = (CALIBRATION_SOURCE_PHYSICAL, CALIBRATION_SOURCE_RESEARCH_DATASET)
-RESEARCH_DATASET_RIG_ID = "research_dataset_rig"
+# The single official calibration. The stored artifact directory keeps its historical name so the
+# existing (unchanged) numerical artifacts and their provenance stay valid.
+CANONICAL_RIG_ID = "research_dataset_rig"
+RESEARCH_DATASET_RIG_ID = CANONICAL_RIG_ID          # backward-compatible alias for existing imports
 RESEARCH_DATASET_CAMERA_IDS = ("dataset_left", "dataset_right")
 
 
 class SpatialMainCfg(_Cfg):
     enabled: bool = True
     targets: list[str] = ["wrist"]
-    calibration_source: Literal["physical", "research_dataset"] = CALIBRATION_SOURCE_PHYSICAL
     calibration_dir: str = "calibration"
-    rig_id: str = "default_rig"                       # PHYSICAL rig only; dataset mode selects its own rig
+    rig_id: str = CANONICAL_RIG_ID                    # the one official calibration rig
     research_dataset_dir: str = "data/offline_calibration"
     allow_synthetic_calibration: bool = False
     subtract_half_pixel: bool = True
     recent_results: int = Field(50, ge=1)
     tick_ms: int = Field(50, ge=10)
     save_fusion_results: bool = True
-
-    @model_validator(mode="after")
-    def _source_isolation(self):
-        if self.calibration_source == CALIBRATION_SOURCE_PHYSICAL and self.rig_id == RESEARCH_DATASET_RIG_ID:
-            raise ValueError("physical calibration source cannot use the research dataset rig")
-        return self
 
 
 class SyncCfg(_Cfg):
@@ -288,10 +281,6 @@ class Settings(BaseModel):
         return p if p.is_absolute() else self.root_dir / p
 
     @property
-    def calibration_source(self) -> str:
-        return self.fusion.spatial.calibration_source
-
-    @property
     def research_dataset_root(self) -> Path:
         p = Path(self.fusion.spatial.research_dataset_dir)
         return p if p.is_absolute() else self.root_dir / p
@@ -325,9 +314,8 @@ class Settings(BaseModel):
             "max_buffered_bytes": t.client.max_buffered_bytes,
             "assistant": self.assistant.model_dump(),
             "calibration": {
-                "default_source": self.calibration_source,
-                "physical_rig_id": self.fusion.spatial.rig_id,
-                "research_dataset_rig_id": RESEARCH_DATASET_RIG_ID,
+                "rig_id": self.fusion.spatial.rig_id,
+                "camera_ids": list(RESEARCH_DATASET_CAMERA_IDS),
             },
         }
 
@@ -357,18 +345,13 @@ def load_settings(config_dir: Path | str | None = None, env: Mapping[str, str] |
     fusion = _yaml(fusion_path) if fusion_path.exists() else {}
     assistant_path = cdir / "live_assistant.yaml"
     assistant = _yaml(assistant_path) if assistant_path.exists() else {}
-    source_overrides = ("SAGA_CALIBRATION_DIR", "SAGA_RIG_ID", "SAGA_ALLOW_SYNTHETIC_CALIBRATION",
-                        "SAGA_CALIBRATION_SOURCE", "SAGA_RESEARCH_DATASET_DIR")
-    if any(env.get(k) for k in source_overrides):
+    overrides = ("SAGA_CALIBRATION_DIR", "SAGA_ALLOW_SYNTHETIC_CALIBRATION", "SAGA_RESEARCH_DATASET_DIR")
+    if any(env.get(k) for k in overrides):
         fusion = {**fusion, "spatial": dict(fusion.get("spatial", {}))}
         if env.get("SAGA_CALIBRATION_DIR"):
             fusion["spatial"]["calibration_dir"] = env["SAGA_CALIBRATION_DIR"]
-        if env.get("SAGA_RIG_ID"):
-            fusion["spatial"]["rig_id"] = env["SAGA_RIG_ID"]
         if env.get("SAGA_ALLOW_SYNTHETIC_CALIBRATION"):
             fusion["spatial"]["allow_synthetic_calibration"] = env["SAGA_ALLOW_SYNTHETIC_CALIBRATION"].lower() in ("1", "true", "yes")
-        if env.get("SAGA_CALIBRATION_SOURCE"):
-            fusion["spatial"]["calibration_source"] = env["SAGA_CALIBRATION_SOURCE"]
         if env.get("SAGA_RESEARCH_DATASET_DIR"):
             fusion["spatial"]["research_dataset_dir"] = env["SAGA_RESEARCH_DATASET_DIR"]
     return Settings(

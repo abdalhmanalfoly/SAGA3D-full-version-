@@ -1,9 +1,10 @@
-"""Offline Live-Stereo-Assistant replay on the REAL public research dataset.
+"""Offline diagnostic replay of the Live Stereo Assistant on the REAL public research dataset.
 
-This module NEVER invents observations: landmarks are the checkerboard corners detected in the actual
-downloaded left/right JPG pairs, and the geometry comes from the ``research_dataset_rig`` artifacts
-generated from those same images. It reuses the existing assessment, epipolar, triangulation,
-reprojection and guidance services. Physical-device readiness is always false here.
+This is a provenance/diagnostic utility, NOT a second live calibration source. It NEVER invents
+observations: landmarks are the checkerboard corners detected in the actual downloaded left/right JPG
+pairs, and the geometry comes from the canonical ``research_dataset_rig`` artifacts generated from those
+same images. It reuses the existing assessment, epipolar, triangulation, reprojection and guidance
+services. It does not report or imply physical-device readiness.
 """
 from __future__ import annotations
 
@@ -170,8 +171,6 @@ def run_dataset_assistant(root: Path | str, calibration_root: Path | str, *, pai
         "session_state": "active",              # lets the existing assistant panel render this payload
         "generated_at_ms": now_ms,
         "mode": "dataset_offline",
-        "calibration_source": "research_dataset",
-        "physical_device_ready": False,
         "pair": str(pair),
         "dataset": profile["dataset"],
         "provenance": profile["provenance"],
@@ -183,7 +182,7 @@ def run_dataset_assistant(root: Path | str, calibration_root: Path | str, *, pai
         "validation_metrics": profile.get("validation_metrics"),
         "missing_inputs": list(profile.get("missing_inputs", [])),
         "unit": "m",
-        "note": ("Offline replay of REAL research-dataset images using research_dataset_rig calibration. "
-                 "This is NOT physical-device calibration or readiness; no hand landmarks or hardware timestamps "
-                 "are present in the dataset."),
+        "note": ("Offline diagnostic replay of REAL research-dataset images using the canonical "
+                 "research_dataset_rig calibration. No hand landmarks or hardware timestamps are present "
+                 "in the dataset."),
     }

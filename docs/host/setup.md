@@ -35,7 +35,7 @@ project was being written — record and commit the hash after your first fetch 
 `config/app.yaml` (server, session, logging, limits), `config/thresholds.yaml` (heartbeat, ingress age,
 update rate, client reconnect), `config/camera.yaml` (camera constraints, model paths, `flip_handedness`), `config/fusion.yaml` (Phase 2: synchronization, triangulation, smoothing, calibration quality).
 Environment overrides: `SAGA_HOST`, `SAGA_PORT`, `SAGA_LOG_DIR`, `SAGA_ALLOWED_ORIGINS` (comma list),
-`SAGA_PUBLIC_WS_URL`, `SAGA_CONFIG_DIR`, `SAGA_CALIBRATION_DIR`, `SAGA_RIG_ID`, `SAGA_ALLOW_SYNTHETIC_CALIBRATION`; TLS: `SAGA_TLS_CERT`, `SAGA_TLS_KEY`. See `.env.example`.
+`SAGA_PUBLIC_WS_URL`, `SAGA_CONFIG_DIR`, `SAGA_CALIBRATION_DIR`, `SAGA_ALLOW_SYNTHETIC_CALIBRATION`, `SAGA_RESEARCH_DATASET_DIR`; TLS: `SAGA_TLS_CERT`, `SAGA_TLS_KEY`. See `.env.example`.
 The browser reads everything it needs from `/api/client-config`, so there is one source of truth.
 
 ## Camera access on phones: secure context

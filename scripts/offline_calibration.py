@@ -144,8 +144,7 @@ def cmd_dataset_mode(a) -> int:
     settings.fusion.spatial.calibration_dir = str(a.calibration_dir)
     payload = D.run_dataset_assistant(a.root, a.calibration_dir, pair_name=a.pair, settings=settings)
     print(_json({
-        "mode": payload["mode"], "calibration_source": payload["calibration_source"],
-        "physical_device_ready": payload["physical_device_ready"], "pair": payload["pair"],
+        "mode": payload["mode"], "pair": payload["pair"],
         "dataset": payload["dataset"], "calibration_validity": payload["calibration_validity"],
         "geometry": payload["geometry"], "assessment": payload["assessment"],
         "guidance": payload["guidance"], "missing_inputs": payload["missing_inputs"],

@@ -31,7 +31,6 @@ Contract Net allocation, gestures and Godot come later and consume the same mess
 | `main.py` | App factory, REST API, static serving of `sensor-client/`, Origin policy |
 | `spatial/live_assistant_service.py` | Read-only adapter over already-buffered observations; builds the session stereo-assistant snapshot |
 | `spatial/stereo_assistant.py` | Five live metrics, calibrated geometry, sampled volume, green gates and evidence-based guidance |
-| `spatial/capture_pairs.py` | Atomic, numeric-only capture-pair manifests; never stores images or overwrites an existing mark/artifact |
 
 Logical agents stay modules in one process (per the brief). The Phase 1 "agents" are the browser
 **Sensor Agent** (A1) and the host's session/registry services; the Coordinator, Fusion, Gesture and World
@@ -98,7 +97,6 @@ switch for all movement logs including `fusion.jsonl`.
 The live stereo assistant is also additive: `LiveAssistantService` reads the existing synchronizer
 buffers, computes metrics/geometry/guidance and exposes them through
 `GET /api/sessions/{id}/stereo-assistant`; the Sensor page polls it. No sensor WebSocket field, message
-or error code changed, and no image/video path was added. Capture-pair marks are metadata-only files
-under `calibration/<rig_id>/capture_pairs/`; they are separate from calibration artifacts and their
-history. See `docs/SAGA3D_LIVE_CALIBRATION_ASSISTANT.md`,
-`docs/SAGA3D_GUIDED_CAMERA_POSITIONING.md` and `docs/SAGA3D_PHASE2_LIVE_CALIBRATION_RUNBOOK.md`.
+or error code changed, and no image/video path was added. Calibration is single and canonical,
+auto-loaded from `calibration/research_dataset_rig/`. See `docs/CANONICAL_CALIBRATION_MIGRATION.md` and
+`docs/SAGA3D_LIVE_CALIBRATION_ASSISTANT.md`.

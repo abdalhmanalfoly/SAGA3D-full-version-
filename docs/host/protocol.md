@@ -110,9 +110,13 @@ to OpenCV pixel coordinates by the fusion engine (`x_px − 0.5`).
 The live stereo assistant likewise adds **no WebSocket message or field**. It exposes numeric landmark
 assessment and guidance through the session REST endpoint
 `GET /api/sessions/{id}/stereo-assistant`, reading observations already accepted through this protocol.
-`POST /api/sessions/{id}/calibration/capture-mark` accepts only a local filename reference and numeric
-metadata for an atomic capture pair; image bytes, video and landmark arrays are not accepted or stored.
 All WebSocket invariants (`1.0`, strict fields, size limit, rejection codes) remain exactly as above.
+
+## Calibration note (canonical)
+
+Calibration is not a sensor-protocol workflow. The host auto-loads the single canonical calibration
+(`calibration/research_dataset_rig`) at startup; sensors do not upload calibration images or capture-pair
+metadata over the WebSocket. The retired checkerboard/capture-mark workflow is not part of the protocol.
 
 ## Examples
 

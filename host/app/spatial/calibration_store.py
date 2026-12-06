@@ -88,6 +88,34 @@ def camera_model(art: CalibrationArtifact) -> CameraModel:
                        art.image_width, art.image_height)
 
 
+def same_aspect_ratio(w1: int, h1: int, w2: int, h2: int, tolerance: float = 1e-3) -> bool:
+    """True when two resolutions share an aspect ratio closely enough that K rescaling is exact."""
+    if min(w1, h1, w2, h2) <= 0:
+        return False
+    r1, r2 = w1 / h1, w2 / h2
+    return abs(r1 - r2) <= tolerance * max(r1, r2)
+
+
+def scaled_camera_model(art: CalibrationArtifact, width: int, height: int) -> CameraModel:
+    """Rescale intrinsics for a same-aspect observation resolution.
+
+    Only ``fx, fy, cx, cy`` scale; distortion, rotation and translation are resolution independent and are
+    copied unchanged. Callers must reject a different aspect ratio *before* calling this (see
+    :func:`same_aspect_ratio`); a non-equivalent aspect cannot be represented by this scaling.
+    """
+    base = camera_model(art)
+    if (width, height) == (art.image_width, art.image_height):
+        return base
+    sx, sy = width / art.image_width, height / art.image_height
+    K = np.array(base.K, float, copy=True)
+    K[0, 0] *= sx          # fx
+    K[1, 1] *= sy          # fy
+    K[0, 2] *= sx          # cx
+    K[1, 2] *= sy          # cy
+    return CameraModel(base.camera_id, K, np.array(base.dist, float, copy=True),
+                       np.array(base.R, float, copy=True), np.array(base.t, float, copy=True), width, height)
+
+
 @dataclass
 class LoadReport:
     artifacts: dict[str, CalibrationArtifact] = field(default_factory=dict)
@@ -215,7 +243,7 @@ class CalibrationRegistry:
         self.load_errors: dict[str, str] = {}
         self.bindings: dict[str, str] = {}
         self.generation = 0                  # bumps on reload/invalidate: fusion resets smoothing when it changes
-        self._models: dict[str, CameraModel] = {}
+        self._models: dict[tuple[str, int, int], CameraModel] = {}
         self.reload()
 
     def reload(self) -> None:
@@ -256,10 +284,17 @@ class CalibrationRegistry:
             return Resolution(sensor_id, cid, None, art, "INVALIDATED", art.validity.reason or "marked invalid")
         if art.synthetic and not self.allow_synthetic:
             return Resolution(sensor_id, cid, None, art, "SYNTHETIC_REFUSED", "synthetic calibration refused")
-        if image_width is not None and (image_width, image_height) != (art.image_width, art.image_height):
+        if image_width is None or image_height is None or (image_width, image_height) == (art.image_width, art.image_height):
+            key = (cid, art.image_width, art.image_height)
+            model = self._models.get(key) or self._models.setdefault(key, camera_model(art))
+            return Resolution(sensor_id, cid, model, art, None)
+        if not same_aspect_ratio(art.image_width, art.image_height, image_width, image_height):
             return Resolution(sensor_id, cid, None, art, "DIMENSION_MISMATCH",
-                              f"observation {image_width}x{image_height} != calibrated {art.image_width}x{art.image_height}")
-        model = self._models.get(cid) or self._models.setdefault(cid, camera_model(art))
+                              f"observation {image_width}x{image_height} has a different aspect ratio than calibrated "
+                              f"{art.image_width}x{art.image_height}; scaling the intrinsics would be invalid")
+        key = (cid, image_width, image_height)
+        model = self._models.get(key) or self._models.setdefault(
+            key, scaled_camera_model(art, image_width, image_height))
         return Resolution(sensor_id, cid, model, art, None)
 
     def compatible_ids(self, sensor_ids: list[str]) -> tuple[set[str], dict[str, str]]:

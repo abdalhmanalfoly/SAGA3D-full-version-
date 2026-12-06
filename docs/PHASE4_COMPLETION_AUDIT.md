@@ -1,8 +1,19 @@
 # PHASE 4 — COMPLETION AUDIT: Godot Integration & Final System
 
-**Date:** 2026-11-12 · **Repo:** `saga-3d-phase-4` @ `bd01443` · read-only audit
+**Date:** 2026-11-12 (audit) · **Updated:** 2026-12-05 after Phase 4 / Prompt 3 · **Repo:** `saga-3d-phase-4` @ `de3c476` + uncommitted Phase 4 work
 
-**Phase gate status: IN PROGRESS** — the Python bridge is *IMPLEMENTATION COMPLETE — NOT OPERATIONALLY VERIFIED against a real Godot*; the Godot side exists as code but has **never been executed** (Godot 4.3 is not installed on this machine — verified `where godot` empty). Highest achieved verification = level 3/4 for the bridge (54 adapter tests incl. 4 real-uvicorn e2e); the Godot project is at level 1 only (code inspection).
+**Phase gate status: IMPLEMENTATION COMPLETE — PHYSICAL ACCEPTANCE PENDING**
+(see `docs/PHASE4_FINAL_ACCEPTANCE_REPORT.md`). The Python bridge and Godot scripts are implemented
+and regression-tested; the Godot side has **never been executed** (Godot 4.3 is not installed) and no
+physical rig exists. Highest achieved verification = level 3 for the bridge (real-uvicorn e2e with a
+simulated client); the Godot project remains level 1 (code inspection). Full suite at this update:
+**503 Python passed / 28 JS passed**.
+
+**Prompt 3 update:** found and fixed a real reconnect defect — a Godot socket closing mid-grab left the
+bridge in `GRABBED`, so a reconnecting client could receive `MOVE_TARGET` without ever confirming a
+grab, and stale objects survived reconnects. `register_client` now resets a non-IDLE gesture
+(`world_client_reconnected`) and `on_client_disconnect` clears the declared objects. Four regression
+tests added (3 bridge, 1 real-uvicorn e2e). No Godot or physical result is claimed.
 
 ---
 
@@ -81,6 +92,29 @@
 | P4-D3 | DEVELOPMENT | Explicit attach hooks refactor (optional) | `adapter/saga4_world/attach.py` | hygiene; behavior already validated | refactor | — | P3 | 54 tests stay green | test run |
 | P4-B1 | BLOCKER | Godot executable absent | environment | blocks all Godot validation | install | — | P0 | — | — |
 | P4-B2 | BLOCKER | Real calibration absent | — | transform verification + real poses impossible | Phase 2 D2 | Phase 2 | P0 | — | — |
+
+### 5.1 Task-register disposition after Prompt 3 (2026-12-05)
+
+| ID | Status | Note |
+|---|---|---|
+| P4-H1 | **BLOCKED (human)** | Godot 4.3 not installed; `check_godot.py` exits `2`. |
+| P4-V1 | **BLOCKED** | Harness ready; never run against a real engine. |
+| P4-V2 | **BLOCKED** | Synthetic handshake is green; real Godot absent. |
+| P4-H2 | **BLOCKED** | No calibrated rig. |
+| P4-H3 | **BLOCKED** | No two-point measurement. |
+| P4-V3 | **BLOCKED** | No real interaction demo. |
+| P4-V4 | **BLOCKED (code fixed)** | Reconnect stale-grab/orphan defect fixed and tested; real demo pending. |
+| P4-V5 | **BLOCKED** | Runbook exists (15 steps); not executed cold. |
+| P4-C1 | **BLOCKED** | No measurement; `config/world.yaml` defaults retained. |
+| P4-D1 | **DONE (code)** | `scripts/check_godot.py` correct; exits `2` without Godot. |
+| P4-D2 | **NOT IMPLEMENTED** | Correctly gated on a working real demo; no p50/p95 reported. |
+| P4-D3 | **OPTIONAL, not done** | Behaviour already covered by tests. |
+| P4-B1 | **OPEN** | Godot executable absent. |
+| P4-B2 | **OPEN** | Real calibration absent. |
+
+Prompt 3 development change: reconnect/object-lifecycle defect fixed in `adapter/saga4_world/bridge.py`;
+regression tests added in `tests/test_bridge.py` and `tests/test_server_e2e.py`. This is code work, not
+physical acceptance evidence.
 
 ## 6. Definition of Done (Phase 4 — and the project)
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Live SYNTHETIC end-to-end check of Phase 2 against a RUNNING host (real clock, real 50 ms fusion tick).
+"""Live end-to-end check of Phase 2 against a RUNNING host (real clock, real 50 ms fusion tick).
 
-Two simulated sensors (named after the cameras of the example rig) stream the projection of a moving 3D hand path through
-the real WebSocket protocol. Prints measured fusion error, latency, and tracking-loss timing. Says nothing about physical accuracy.
+Two simulated sensors (named after the cameras of the canonical rig) stream the projection of a moving 3D hand path through
+the real WebSocket protocol. Prints measured fusion error, latency, and tracking-loss timing.
 
-  SAGA_CALIBRATION_DIR=calibration/example_synthetic SAGA_ALLOW_SYNTHETIC_CALIBRATION=1 scripts/run_host.sh &
+  # Terminal 1:
+  scripts/run_host.sh &
+  # Terminal 2:
   .venv/bin/python scripts/e2e_fusion_live.py http://localhost:8765
 """
 import contextlib
@@ -19,11 +21,33 @@ sys.path.insert(0, str(ROOT))
 import numpy as np  # noqa: E402
 from websockets.sync.client import connect  # noqa: E402
 
+from host.app.config import load_settings  # noqa: E402
+from host.app.spatial import geometry as G  # noqa: E402
 from host.app.spatial import synthetic as S  # noqa: E402
+from host.app.spatial.calibration_store import CalibrationStore, camera_model  # noqa: E402
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8765"
 WS = BASE.replace("http", "ws") + "/ws/sensor"
-CAMS = S.rig_cameras()
+
+settings = load_settings()
+_store = CalibrationStore(settings.calibration_root, settings.fusion.spatial.rig_id)
+_rep = _store.load_all()
+_ids = sorted(_rep.artifacts)
+if len(_ids) < 2:
+    print(f"FAIL: need at least 2 canonical calibration artifacts in {_store.rig_dir}, found {_ids}")
+    sys.exit(1)
+
+CAMS = {cid: camera_model(_rep.artifacts[cid]) for cid in _ids[:2]}
+LEFT_ID, RIGHT_ID = _ids[0], _ids[1]
+
+# Triangulate a central reference point guaranteed visible in both canonical cameras:
+_cam_l, _cam_r = CAMS[LEFT_ID], CAMS[RIGHT_ID]
+_center_pts = np.array([[_cam_l.width / 2.0, _cam_l.height / 2.0],
+                        [_cam_r.width / 2.0, _cam_r.height / 2.0]])
+_tri = G.triangulate_dlt([_cam_l, _cam_r], _center_pts)
+assert _tri.ok, "canonical cameras must triangulate central correspondence"
+BASE_POINT = np.asarray(_tri.point, float)
+
 results: list[bool] = []
 
 
@@ -41,7 +65,8 @@ def http(path, method="GET", body=None):
 
 def truth(t_s):                                         # hand path inside both fields of view
     w = 2 * np.pi * 0.35
-    return np.array([0.22 + 0.10 * np.cos(w * t_s), 0.08 + 0.05 * np.sin(w * t_s), 0.6 + 0.25 * np.sin(0.5 * w * t_s)])
+    offset = np.array([0.02 * np.cos(w * t_s), 0.015 * np.sin(w * t_s), 0.02 * np.sin(0.5 * w * t_s)])
+    return BASE_POINT + offset
 
 
 def hello(sid, cid):
@@ -63,7 +88,7 @@ sid = http("/api/sessions", "POST", {})["session_id"]
 print("session", sid)
 stack = contextlib.ExitStack()
 wsA, wsB = stack.enter_context(connect(WS)), stack.enter_context(connect(WS))
-for ws, cid in ((wsA, "phone_left"), (wsB, "phone_right")):
+for ws, cid in ((wsA, LEFT_ID), (wsB, RIGHT_ID)):
     ws.send(json.dumps(hello(sid, cid)))
     reply = json.loads(ws.recv())
     assert reply["message_type"] == "REGISTERED" and reply["sensor_id"] == cid, reply
@@ -80,10 +105,10 @@ for i in range(n):
     time.sleep(max(0, target - time.time()))
     now = time.time()
     tA = int(now * 1000)
-    wsA.send(json.dumps(obs(sid, "phone_left", seq, tA, truth(now - t_start))))
+    wsA.send(json.dumps(obs(sid, LEFT_ID, seq, tA, truth(now - t_start))))
     time.sleep(0.006)
     tB = int(time.time() * 1000)
-    wsB.send(json.dumps(obs(sid, "phone_right", seq, tB, truth(time.time() - t_start))))
+    wsB.send(json.dumps(obs(sid, RIGHT_ID, seq, tB, truth(time.time() - t_start))))
     seq += 1
 time.sleep(0.3)
 fus = http(f"/api/sessions/{sid}/fusion?recent=200")
@@ -109,7 +134,7 @@ check("Phase 1 counters intact", all(s["observations_accepted"] == n and s["obse
 # ---- phase 2: hand leaves BOTH views -> held, then TARGET_LOST on the real clock
 last_valid_ts = max(r["timestamp_ms"] for r in recent)          # effective time of the last valid fix (collected in phase 1)
 t_leave = time.time()
-for ws, cid in ((wsA, "phone_left"), (wsB, "phone_right")):
+for ws, cid in ((wsA, LEFT_ID), (wsB, RIGHT_ID)):
     ws.send(json.dumps(obs(sid, cid, seq, int(t_leave * 1000), truth(0), status="no_hand")))
 seq += 1
 seen, t_lost, held_ok = [], None, False
@@ -131,7 +156,7 @@ if t_lost is not None:
 
 # ---- phase 3: hand returns -> clean recovery (not dragged towards the old position)
 now = time.time(); p_back = truth(2.0)
-for ws, cid in ((wsA, "phone_left"), (wsB, "phone_right")):
+for ws, cid in ((wsA, LEFT_ID), (wsB, RIGHT_ID)):
     ws.send(json.dumps(obs(sid, cid, seq, int(now * 1000), p_back)))
 seq += 1
 time.sleep(0.15)
@@ -139,12 +164,13 @@ r = http(f"/api/sessions/{sid}/fusion")["latest"]["wrist"]
 check("recovers to TRACKING_MULTI_VIEW at the new position", r["status"] == "TRACKING_MULTI_VIEW" and np.linalg.norm(np.array(r["world_xyz_m"]) - p_back) < 0.02, r["status"])
 
 # ---- phase 4: right camera disconnects -> single view, never a point
-wsB.send(json.dumps({"protocol_version": "1.0", "message_type": "DISCONNECT", "session_id": sid, "sensor_id": "phone_right",
+wsB.send(json.dumps({"protocol_version": "1.0", "message_type": "DISCONNECT", "session_id": sid, "sensor_id": RIGHT_ID,
                      "client_time_ms": int(time.time() * 1000), "reason": "user_stop"}))
 wsB.close()
 for i in range(12):
     now = time.time()
-    wsA.send(json.dumps(obs(sid, "phone_left", seq, int(now * 1000), truth(now - t_start)))); seq += 1
+    wsA.send(json.dumps(obs(sid, LEFT_ID, seq, int(now * 1000), truth(now - t_start)))); seq += 1
+    time.sleep(1 / 15.0)
     time.sleep(1 / 15.0)
 r = http(f"/api/sessions/{sid}/fusion")["latest"]["wrist"]
 check("one camera left -> SINGLE_VIEW_FALLBACK with a ray and NO xyz", r["status"] == "SINGLE_VIEW_FALLBACK" and r["world_xyz_m"] is None and r["single_view_ray"], r["status"])

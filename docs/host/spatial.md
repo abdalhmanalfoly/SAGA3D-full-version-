@@ -23,7 +23,7 @@ host/app/spatial/
   service.py             per-session glue to the Phase 1 host (FusionService)
   stereo_assistant.py    five live stereo metrics, calibrated geometry/volume, green gates, guidance
   live_assistant_service.py  read-only adapter over synchronizer buffers -> session snapshot
-  capture_pairs.py       atomic numeric-only calibration capture-pair manifests (never images)
+  dataset_offline.py     read-only diagnostic replay of the real public dataset (provenance, not a live source)
   synthetic.py           deterministic synthetic scenes (tests, selftest, example rig) - NOT for production use
 scripts/calibrate.py     operator CLI;  scripts/e2e_fusion_live.py  live synthetic end-to-end check
 ```
@@ -61,49 +61,42 @@ fields, error codes and tests are unchanged; `POSE_UPDATE` is a new *host-intern
 | Projection | `s·[u v 1]ᵀ = K · distort(normalize(R·X + t))`, OpenCV 5-coefficient model `(k1,k2,p1,p2,k3)`. Standard (non-fisheye) model only. |
 | Image size | Calibration is valid **only** for the exact `image_width × image_height` it was made at, in the same orientation. |
 
-## 3. Operator procedure (reproducible)
+## 3. Operator procedure (canonical, live use)
 
-**Equipment.** A flat, rigid printed checkerboard, **odd × even inner corners** (default 9 × 6 = 10 × 7 squares).
-Odd × even matters: the board is then not symmetric under 180° rotation, so every camera agrees which corner is the
-origin even when it sees the board upside down. *Measure the printed square size with calipers* — a 1 % error in square
-size is a 1 % scale error in every result. Print at 100 % scale on a flat backing; tripods or fixed mounts for phones.
+The normal live workflow has **no checkerboard capture step**.
 
-**Steps** (use the project venv: `.venv/bin/python scripts/calibrate.py …`):
+1. Run the host (`python -m host.app` / `scripts/run_host.sh` / `scripts/run_host.py`). It loads the
+   **single canonical calibration** from `calibration/research_dataset_rig/` automatically at startup.
+2. Open the Android sensor page (`/sensor`), enter the session code, and start two phones. On
+   registration the host binds each live sensor to a canonical camera id deterministically (identity
+   hints `left`/`right` win; otherwise stable registration order). The assignment is logged and visible
+   via `GET /api/sessions/{id}/calibration`.
+3. Watch `/api/sessions/{id}/stereo-assistant` (or the sensor panel): with canonical calibration present
+   the state is `CALIBRATED_NO_OBSERVATIONS` before data, then becomes ready/green only when real live
+   observations satisfy the geometry/sync/epipolar/volume checks.
+4. If a camera moves or is replaced, use `POST /api/sessions/{id}/calibration/invalidate` (and fix the
+   physical setup / replace the canonical artifact offline). `POST .../calibration/reload` reloads the
+   canonical files from disk; it does not ask for checkerboard captures.
 
-1. **Capture intrinsic images**, per camera, **at the exact streaming resolution and orientation.** On the sensor page
-   press **Start**, then **Save calibration frame** (a local PNG named `<sensor>_<W>x<H>_<time>.png`; nothing is uploaded).
-   Do not use the phone's photo mode: it can use a different resolution, crop and field of view. Take ≥ 15 frames with the board
-   at varied positions (cover corners and edges), distances and tilts (±15–40°); keep focus fixed if the device allows it.
-   (USB webcams: `calibrate.py capture --device 0 --out DIR`.)
-2. **Intrinsics:**
-   `calibrate.py intrinsics --camera-id phone_left --images DIR --pattern 9x6 --square-size-m 0.040`
-   → `calibration/intrinsics/phone_left__640x480.json`. It reports RMS, rejected images (with reasons), coverage and tilt
-   spread, and **refuses** < 10 usable images or RMS > 1 px. Repeat for every camera. Distortion is estimated with `k3` fixed to 0 by default.
-3. **Fix the rig** (cameras on tripods in their final positions). Place the reference board in the shared workspace,
-   visible to **all** cameras, tilted 20–45° (a fronto-parallel board has an ambiguous pose). **Do not move cameras or
-   board from now on.** Capture 2–5 stills per camera (Save calibration frame), then:
-   `calibrate.py rig --camera phone_left=calibration/intrinsics/phone_left__640x480.json:REF_LEFT_DIR --camera phone_right=…:REF_RIGHT_DIR`
-   Each camera's pose relative to the **same static board** is solved with `solvePnP` (IPPE + LM refinement), so all cameras
-   share the board's frame without any camera seeing another. All artifacts of one run share a `rig_calibration_id`.
-   Warnings: board moved between reference images, pose ambiguity. It prints a **rig cross-check**: board corners
-   triangulated from camera pairs vs the known geometry (internal consistency only).
-4. **Inspect:** `calibrate.py inspect` → per-camera status, warnings, compatibility; exit code 0 only if ≥ 2 usable
-   compatible cameras.
-5. **Bind sensors to cameras.** Session sensor ids (`sensor_01`…) are session-local; calibrations belong to physical cameras
-   (`phone_left`). A sensor whose id equals a camera id is bound automatically (start the sensor with that requested id), otherwise
-   bind in the operator page, or `POST /api/sessions/{id}/calibration/bindings {"sensor_id":"sensor_01","camera_id":"phone_left"}`.
-6. **Verify with a physical point** (the only real accuracy evidence): mark a point at a measured world position
-   (e.g. a target on the board plane at a known corner: `X = col·square, Y = row·square, Z = 0`), hold the wrist/marker there, record a
-   session, then `calibrate.py accuracy --fusion-log logs/sessions/<id>/fusion.jsonl --truth 0.12,0.08,0` (mean/median/P95/max error,
-   repeatability, bias, valid fraction). Repeat at ≥ 5 locations × ≥ 30 samples as in the project's test protocol (§18.6).
+### Resolution / dimension rule (important)
 
-**When a camera moves, is replaced, zooms, or its resolution/orientation changes** its calibration is invalid:
-* Resolution/orientation change is detected automatically (`DIMENSION_MISMATCH` → that camera is excluded).
-* A physical move cannot be detected automatically in Phase 2: press **Invalidate camera** in the operator page (or
-  `calibrate.py invalidate --camera-id phone_left`). The file is marked invalid **on disk** and fusion refuses it, also after a restart.
-* **Recalibrate the whole rig** (steps 3–4), not just one camera. Cameras calibrated in different reference-board sessions have different
-  `rig_calibration_id`s and are refused as `INCOMPATIBLE_RIG`, because a board that moved between sessions would silently shift
-  one camera's world frame. Then press **Reload files**. Previous artifacts are kept in `calibration/<rig>/history/`.
+The canonical artifacts were computed at **640×480** (4:3). The live pipeline accepts:
+- the exact calibrated resolution (640×480), and
+- a different resolution with the **same aspect ratio** (4:3), by scaling intrinsics `fx,fy,cx,cy` only
+  (distortion and extrinsics are unchanged). This is mathematically exact for pinhole intrinsics.
+
+It **rejects** a different aspect ratio (e.g. 16:9 1280×720, portrait 480×640) with `DIMENSION_MISMATCH`,
+because scaling `K` across a crop/aspect change would be invalid. Configure the sensor camera to 4:3 (or
+640×480) for the canonical calibration.
+
+### Provenance (honest)
+
+`research_dataset_rig` is derived from the public OpenCV stereo sample set (13 detected pairs, 640×480,
+Apache-2.0). The checkerboard square size (0.025 m) is an **assumption** recorded in provenance, not a
+measurement of this repository's hardware; two corner orders are reversed in the source images
+(`right_corners_reversed: ["01","05"]`). The numbers were not regenerated or altered. Do not claim this
+calibration was measured on your physical phones; physical accuracy still requires real-world measurement
+(`scripts/calibrate.py accuracy` against measured points) when you have a rig you trust.
 
 ## 4. Calibration artifact (`CalibrationArtifact`, `calibration_version` 1.0)
 
@@ -218,19 +211,21 @@ set `smoothing.enabled: false` to bypass.
 
 ## 9. HTTP API additions
 
-`GET /api/sessions/{id}/fusion` · `GET /api/sessions/{id}/calibration` · `POST …/calibration/bindings {sensor_id, camera_id|null}` ·
-`POST …/calibration/invalidate {camera_id|sensor_id, reason}` · `POST …/calibration/reload`. State-changing calls honour the Origin policy. The operator page shows fusion state, bindings and these actions.
+`GET /api/calibration` (canonical rig summary) · `GET /api/sessions/{id}/fusion` · `GET /api/sessions/{id}/calibration` ·
+`POST …/calibration/bindings {sensor_id, camera_id|null}` · `POST …/calibration/invalidate {camera_id|sensor_id, reason}` ·
+`POST …/calibration/reload`. State-changing calls honour the Origin policy. The operator page shows fusion state, bindings and these actions.
 
-Live assistant additions: `GET /api/sessions/{id}/stereo-assistant` (five metrics, geometry, sampled
-volume, guidance, per-sensor status, recent errors) and
-`POST …/calibration/capture-mark {pair_token, sensor_id, filename, image_width, image_height, captured_at_ms}`.
-The capture mark stores only a local filename reference and numeric metadata under
-`<calibration_root>/<rig_id>/capture_pairs/<pair_token>/`; two distinct sensors in one active session
-commit one immutable `pair.json`. It never uploads images and never overwrites an artifact, history file
-or existing pair. The assistant endpoint returns 404 when spatial fusion is disabled. Its thresholds are
-in `config/live_assistant.yaml` and are exposed through `/api/client-config`.
+Live assistant addition: `GET /api/sessions/{id}/stereo-assistant` (five metrics, geometry, sampled
+volume, guidance, per-sensor status, recent errors). The assistant endpoint returns 404 when spatial
+fusion is disabled. Its thresholds are in `config/live_assistant.yaml` and are exposed through
+`/api/client-config`.
 
-Environment: `SAGA_CALIBRATION_DIR`, `SAGA_RIG_ID`, `SAGA_ALLOW_SYNTHETIC_CALIBRATION`. Thresholds: `config/fusion.yaml` and `config/live_assistant.yaml` (all commented; **all are starting points**).
+Diagnostic (read-only, provenance): `GET /api/dataset/calibration` and `GET /api/dataset/stereo-assistant`
+expose the same canonical calibration and an offline real-image pair replay for inspection. They are not
+a second live source and not a physical-readiness signal.
+
+Environment: `SAGA_CALIBRATION_DIR`, `SAGA_ALLOW_SYNTHETIC_CALIBRATION`, `SAGA_RESEARCH_DATASET_DIR`.
+Thresholds: `config/fusion.yaml` and `config/live_assistant.yaml` (all commented; **all are starting points**).
 
 ## 10. Measured results (SYNTHETIC — see the caveat at the top)
 

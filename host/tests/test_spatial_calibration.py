@@ -161,6 +161,33 @@ def test_binding_autobinding_and_problem_codes(tmp_path):
     assert reg.resolve("sensor_01").problem == "NOT_BOUND"
 
 
+def test_same_aspect_resolution_scales_intrinsics_and_other_ratios_are_rejected(tmp_path):
+    st = CalibrationStore(tmp_path, "default_rig")
+    st.save_camera(art("phone_left"))
+    reg = CalibrationRegistry(st, allow_synthetic=True)
+    reg.bind("sensor_01", "phone_left")
+    base = reg.resolve("sensor_01", 640, 480)
+    assert base.problem is None
+
+    half = reg.resolve("sensor_01", 320, 240)                                            # same 4:3 aspect ratio
+    assert half.problem is None and half.model is not None
+    assert (half.model.width, half.model.height) == (320, 240)
+    K, Kb = half.model.K, base.model.K
+    assert K[0, 0] == pytest.approx(Kb[0, 0] * 0.5)                                      # fx
+    assert K[1, 1] == pytest.approx(Kb[1, 1] * 0.5)                                      # fy
+    assert K[0, 2] == pytest.approx(Kb[0, 2] * 0.5)                                      # cx
+    assert K[1, 2] == pytest.approx(Kb[1, 2] * 0.5)                                      # cy
+    assert K[2, 2] == pytest.approx(1.0)
+    assert np.array_equal(half.model.dist, base.model.dist)                              # resolution independent
+    assert np.array_equal(half.model.R, base.model.R) and np.array_equal(half.model.t, base.model.t)
+
+    # A non-equivalent aspect ratio (16:9, portrait) cannot be produced by scaling K and must be rejected.
+    for w, h in ((1280, 720), (720, 1280), (480, 640)):
+        bad = reg.resolve("sensor_01", w, h)
+        assert bad.problem == "DIMENSION_MISMATCH" and bad.model is None, (w, h)
+        assert "aspect ratio" in bad.detail
+
+
 def test_synthetic_artifacts_are_refused_by_default(tmp_path):
     st = CalibrationStore(tmp_path, "default_rig")
     st.save_camera(art("phone_left"))

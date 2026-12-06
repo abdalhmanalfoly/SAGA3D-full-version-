@@ -125,13 +125,13 @@ def calibration_state(registry: CalibrationRegistry, observations: Sequence[Obse
         "cameras": rep["cameras"],
         "compatible_sensors": sorted(compat),
         "resolved": resolved,
-        "movement_note": ("Physical camera movement cannot be inferred from image content alone. If a camera was moved, "
-                          "invalidate it explicitly and recalibrate the whole rig with the existing Phase 2 workflow."),
+        "movement_note": ("Camera movement cannot be inferred from image content alone. If a camera was physically moved, "
+                          "invalidate it explicitly and reload the canonical calibration artifacts."),
     }
 
 
 def relative_geometry(left: CalibrationArtifact, right: CalibrationArtifact) -> dict:
-    """Physical relationship derived ONLY from the operator's calibrated artifacts."""
+    """Stereo relationship derived ONLY from the canonical calibration artifacts (extrinsics are resolution independent)."""
     ml, mr = camera_model(left), camera_model(right)
     R = mr.R @ ml.R.T
     t = (mr.t - R @ ml.t).reshape(3)
@@ -145,7 +145,7 @@ def relative_geometry(left: CalibrationArtifact, right: CalibrationArtifact) -> 
         "left_camera_rotation_world_to_camera": ml.R.tolist(),
         "right_camera_rotation_world_to_camera": mr.R.tolist(),
         "world_frame_id": left.world_frame_id, "rig_calibration_id": left.rig_calibration_id,
-        "unit": "m", "source": "operator_calibration",
+        "unit": "m", "source": "canonical_calibration",
     }
 
 
@@ -295,9 +295,11 @@ def assess(observations: Sequence[Observation], registry: CalibrationRegistry, v
                                 {"calibration": state, "common_visibility": visibility,
                                  "green_light": green_light(pair_reasons, state, connected_sensor_ids)})
     a, b = pair
-    cid_a, cid_b = registry.camera_for(a.sensor_id), registry.camera_for(b.sensor_id)
-    arts = {cid: registry.artifacts[cid] for cid in (cid_a, cid_b)}
-    cams = {cid: camera_model(art) for cid, art in arts.items()}
+    ra = registry.resolve(a.sensor_id, a.width, a.height)
+    rb = registry.resolve(b.sensor_id, b.width, b.height)
+    cid_a, cid_b = ra.camera_id, rb.camera_id
+    arts = {cid_a: ra.artifact, cid_b: rb.artifact}
+    cams = {cid_a: ra.model, cid_b: rb.model}       # resolution-resolved (same-aspect scaling applied)
     geom = relative_geometry(arts[cid_a], arts[cid_b])
     vol = common_volume_metrics([cams[cid_a], cams[cid_b]], volume)
     reasons: list[str] = []
